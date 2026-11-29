@@ -8,12 +8,12 @@
 //   remoteSession：伺服器說了算，這裡只是把動作送出去、把推回來的狀態存起來。
 // 所以這裡不做任何「先假裝走了」的樂觀更新——暗棋一旦前後端狀態不一致，
 // 玩家會看到自己的棋子跳回去，比慢半秒難受得多。
-import { SEATS } from '../engine/src/board.mjs?v=252';
-import { legalMoves as calcLegalMoves, validateSetup, movePath } from '../engine/src/rules.mjs?v=252';
-import { GAME_WS } from './config.js?v=252';
-import { ensureAccount } from './account.js?v=252';
-import { gameStats } from '../engine/src/game-tally.mjs?v=252';
-import { randomLayout } from '../engine/src/random-layout.mjs?v=252';
+import { SEATS } from '../engine/src/board.mjs?v=253';
+import { legalMoves as calcLegalMoves, validateSetup, movePath } from '../engine/src/rules.mjs?v=253';
+import { GAME_WS } from './config.js?v=253';
+import { ensureAccount, accountAfterRefused } from './account.js?v=253';
+import { gameStats } from '../engine/src/game-tally.mjs?v=253';
+import { randomLayout } from '../engine/src/random-layout.mjs?v=253';
 
 // 伺服器沒告訴我這一手的結果時，從前後盤面推回來：
 // 終點現在是我的棋＝走過去了（原本有敵人就是吃掉了）、空的＝同歸於盡、還是敵人＝我死了。
@@ -33,18 +33,19 @@ export async function remoteSession({ code, nickname, onState, onError, onHistor
   let draft = {};                    // 佈陣階段自己那幾家的暫存陣型
   const waiters = [];                // 等下一則狀態的人
 
-  const ws = new WebSocket(
-    `${GAME_WS}/room/${encodeURIComponent(code)}/ws` +
-    `?token=${encodeURIComponent(acc.token)}&nick=${encodeURIComponent(nickname ?? '')}`);
+  const connect = (token) => new Promise((resolve, reject) => {
+    const sock = new WebSocket(
+      `${GAME_WS}/room/${encodeURIComponent(code)}/ws` +
+      `?token=${encodeURIComponent(token)}&nick=${encodeURIComponent(nickname ?? '')}`);
+    // 訊息要在 open 之前就接好：伺服器一接上就會送第一份狀態
+    sock.addEventListener('message', onMessage);
+    sock.addEventListener('open', () => resolve(sock), { once: true });
+    sock.addEventListener('error', () => reject(new Error('連不上伺服器')), { once: true });
+  });
 
   const nextState = () => new Promise((resolve) => waiters.push(resolve));
 
-  await new Promise((resolve, reject) => {
-    ws.addEventListener('open', resolve, { once: true });
-    ws.addEventListener('error', () => reject(new Error('連不上伺服器')), { once: true });
-  });
-
-  ws.addEventListener('message', (ev) => {
+  function onMessage(ev) {
     let msg = null;
     try { msg = JSON.parse(ev.data); } catch { return; }
     if (msg.type === 'error') { onError?.(msg.message); return; }
@@ -67,7 +68,15 @@ export async function remoteSession({ code, nickname, onState, onError, onHistor
     while (waiters.length) waiters.shift()(state);
     // 把「上一則狀態」一起交出去：要播別人那一手的動畫，畫面得先退回他動之前。
     onState?.({ state, prev, events });
-  });
+  }
+
+  let ws;
+  try { ws = await connect(acc.token); }
+  catch (e) {
+    const fresh = await accountAfterRefused(acc);       // 帳號在別台刪掉了：換好再連一次
+    if (!fresh) throw e;
+    ws = await connect(fresh.token);
+  }
 
   ws.addEventListener('close', () => onError?.('與伺服器的連線中斷'));
 

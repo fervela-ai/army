@@ -70,7 +70,8 @@ async function flush(state) {
 }
 
 async function record(state, name) {
-  if (state.off || state.sent.has(name)) return;
+  // 只送 allow 白名單裡的步驟（收集端照白名單回 400 會丟整批；法遵 10/21 回訪只准部分產品收）
+  if (state.off || !state.allow.has(name) || state.sent.has(name)) return;
   const now = Date.now();
   const event = {
     product: state.product,
@@ -90,6 +91,39 @@ async function record(state, name) {
   if (state.queue.length > 50) state.queue.splice(0, state.queue.length - 50);
   saveQueue(state);
   await flush(state);
+}
+
+// 系統步驟「版本啟動」：每台裝置每個版本第一次打開送一次。
+// 「這版報過了」只在送出被收集端收下（或 400 丟棄）後才記；送不出去就不記，下次打開重送。
+const VERSION_STEP = '版本啟動';
+
+async function recordVersion(state) {
+  if (state.off || !state.allow.has(VERSION_STEP)) return;
+  const key = state.prefix + 'verSeen';
+  const seen = readJSON(state.storage, key, []);
+  if (seen.includes(state.version)) return;
+  const now = Date.now();
+  const event = {
+    product: state.product,
+    version: state.version,
+    platform: state.platform,
+    step: VERSION_STEP,
+    mins: minuteBand(now - state.firstAt),
+    date: taiwanDay(now),
+  };
+  state.queue.push(event);
+  if (state.queue.length > 50) state.queue.splice(0, state.queue.length - 50);
+  saveQueue(state);
+  await flush(state);
+  const index = state.queue.indexOf(event);
+  if (index >= 0) {
+    // 沒送成：不記報過了，也不留在佇列（下次打開會重新產生，避免重複）
+    state.queue.splice(index, 1);
+    if (!state.off) saveQueue(state);
+    return;
+  }
+  if (state.off) return;
+  state.storage.setItem(key, JSON.stringify([...seen, state.version].slice(-20)));
 }
 
 const FervelaFunnel = {
@@ -123,7 +157,9 @@ const FervelaFunnel = {
       if (state.off) return;
       await flush(state);
       if (state.off) return;
-      if (storedFirst === null && state.allow.has('首次打開')) await record(state, '首次打開');
+      if (storedFirst === null) await record(state, '首次打開');
+      if (state.off) return;
+      await recordVersion(state);
       if (state.off || state.resultAt === null) return;
       const days = dayNumber(taiwanDay(Date.now())) - dayNumber(taiwanDay(state.resultAt));
       for (const [threshold, name] of RETURN_STEPS) {
@@ -152,7 +188,7 @@ const FervelaFunnel = {
       const state = current;
       if (!state || state.off) return;
       await flush(state);
-      if (state.off || !state.allow.has(name)) return;
+      if (state.off) return;
       await record(state, name);
     });
   },

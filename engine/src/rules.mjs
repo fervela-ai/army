@@ -25,6 +25,7 @@ const where = (n) => (n?.row ? `第 ${n.row} 排第 ${n.col} 格` : '這一格')
 
 export function validateSetup(seat, layout) {                 // layout: Map/物件 nodeId → 棋子名
   const errors = [];
+  if (layout === null || typeof layout !== 'object' || Array.isArray(layout)) return { ok: false, errors: ['佈局格式不對'] };
   const entries = Object.entries(layout);
   const seen = Object.fromEntries(Object.keys(PIECES).map(k => [k, 0]));
 
@@ -32,7 +33,8 @@ export function validateSetup(seat, layout) {                 // layout: Map/物
     const n = BOARD.nodes.get(id);
     if (!n) { errors.push(`未知點位 ${id}`); continue; }
     if (n.seat !== seat) { errors.push(`${id} 不屬於 P${seat} 的陣地`); continue; }
-    if (!PIECES[piece]) { errors.push(`未知棋子 ${piece}`); continue; }
+    // 一定要是字串：其他型別會被自動轉成字串查到棋子，之後的 === 比對卻對不上
+    if (typeof piece !== 'string' || !Object.hasOwn(PIECES, piece)) { errors.push('未知棋子'); continue; }
     seen[piece]++;
     if (n.kind === 'camp') errors.push(`行營裡不能放棋子（${where(n)}）`);
     if (piece === '軍旗' && n.kind !== 'hq') errors.push(`軍旗只能放在大本營（${where(n)}不是大本營）`);

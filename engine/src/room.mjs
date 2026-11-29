@@ -22,7 +22,9 @@ export const NICKNAME_MAX = 12;
 // 避免任何地方不小心用 innerHTML 就變成注入點。不要過度過濾——像 R&B 這種正常名字要留得住。
 export const cleanNickname = (raw) => {
   const kept = [...String(raw ?? '')].filter(ch => ch.codePointAt(0) > 31 && ch !== '<' && ch !== '>');
-  const name = kept.join('').trim().slice(0, NICKNAME_MAX) || '無名氏';
+  // 照字切，不照位元切：表情符號切一半會變壞字，網址編碼時丟錯
+  const name = [...kept.filter(ch => { const c = ch.codePointAt(0); return c < 0xD800 || c > 0xDFFF; }).join('').trim()].slice(0, NICKNAME_MAX).join('');
+  if (!name.replace(/[\p{Cf}\s]/gu, '')) return '無名氏';      // 全是看不見的字
   return nicknameProblem(name) ? '無名氏' : name;     // 前端已經擋過；這裡是伺服器的最後一道
 };
 
@@ -37,7 +39,7 @@ const BAD_WORDS = [
   '官方', '管理員', '客服', 'fervela', 'admin',
 ];
 export function nicknameProblem(raw) {
-  const flat = String(raw ?? '').toLowerCase().replace(/[\s\p{P}\p{S}_]/gu, '');
+  const flat = String(raw ?? '').normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}\p{Cf}_]/gu, '');
   return BAD_WORDS.some(w => flat.includes(w)) ? '這個代稱不能用，請換一個（不要用罵人、色情或冒充官方的字）' : null;
 }
 
@@ -100,6 +102,7 @@ export function claimSeat(room, playerId, seat) {
 }
 
 export function releaseSeat(room, playerId, seat) {
+  if (room.status !== 'lobby') throw new Error('遊戲已開始，不能離座');
   if (room.seats.get(seat) === playerId) room.seats.delete(seat);
   return room;
 }
@@ -171,13 +174,15 @@ export function submitLayout(room, playerId, layoutsBySeat) {
   if (room.status !== 'setup') throw new Error('現在不是佈陣階段');
   const seats = seatsOf(room, playerId);
   if (!seats.length) throw new Error('沒有座位');
+  const accepted = {};                                      // 全部驗過才收，不會收一半
   for (const seat of seats) {
     const layout = layoutsBySeat?.[seat];
     if (!layout) continue;                                  // 沒交的沿用亂數預設
     const v = validateSetup(seat, layout);
     if (!v.ok) throw new Error(`P${seat} 佈局不合法：${v.errors.join('；')}`);
-    room.layouts[seat] = layout;
+    accepted[seat] = Object.fromEntries(Object.entries(layout));   // 重建乾淨物件，不留呼叫端的參照
   }
+  Object.assign(room.layouts, accepted);
   room.ready.add(playerId);
   return room;
 }

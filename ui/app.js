@@ -1,22 +1,22 @@
 // 本機測試版。預設「單人（三家電腦）」：你坐下家，其餘三家由 AI 操作。
 // 也可以切成熱座四人（四個人輪流用同一台電腦），那時走完會等你按「換手」才轉視角——
 // 立刻轉視角會讓人看不到自己剛剛走了什麼。
-import { SEATS, TEAM_OF } from '../engine/src/board.mjs?v=252';
-import { randomLayout } from '../engine/src/random-layout.mjs?v=252';
-import { nicknameProblem } from '../engine/src/room.mjs?v=252';
-import { PRIVACY_HTML } from './privacy.js?v=252';
-import { TERMS_HTML } from './terms.js?v=252';
-import { nativeShare, haptic } from './native.js?v=252';
-import { shareEntry } from './share-source.js?v=252';
-import { localSession } from './session.js?v=252';
-import { remoteSession } from './remote-session.js?v=252';
-import { createRoom, ensureAccount, currentAccount, redeem, rotateRecovery, deleteAccount } from './account.js?v=252';
-import { RECORD_ENDPOINT, GAME_ENDPOINT, AI_VERSION } from './config.js?v=252';
-import { buildGuide } from './guide.js?v=252';
-import { checkAchievements, ACHIEVEMENTS, unlockedIds, titleFor, noteGame } from './achievements.js?v=252';
-import { createBoardView } from './board.js?v=252';
-import { SFX, setEnabled, VARIANTS, getChoice, setVariant, preview } from './sound.js?v=252';
-import { recordGame, readStats, statsLine } from './tally.js?v=252';
+import { SEATS, TEAM_OF } from '../engine/src/board.mjs?v=253';
+import { randomLayout } from '../engine/src/random-layout.mjs?v=253';
+import { nicknameProblem } from '../engine/src/room.mjs?v=253';
+import { PRIVACY_HTML } from './privacy.js?v=253';
+import { TERMS_HTML } from './terms.js?v=253';
+import { nativeShare, haptic } from './native.js?v=253';
+import { shareEntry } from './share-source.js?v=253';
+import { localSession } from './session.js?v=253';
+import { remoteSession } from './remote-session.js?v=253';
+import { createRoom, postAuthed, currentAccount, redeem, rotateRecovery, deleteAccount } from './account.js?v=253';
+import { RECORD_ENDPOINT, GAME_ENDPOINT, AI_VERSION } from './config.js?v=253';
+import { buildGuide } from './guide.js?v=253';
+import { checkAchievements, ACHIEVEMENTS, unlockedIds, titleFor, noteGame } from './achievements.js?v=253';
+import { createBoardView } from './board.js?v=253';
+import { SFX, setEnabled, VARIANTS, getChoice, setVariant, preview } from './sound.js?v=253';
+import { recordGame, readStats, statsLine } from './tally.js?v=253';
 
 // 座位名稱隨模式而變：合作模式的對家是「夥伴」，敵對模式的對家可能是「你自己的另一家」。
 // 名字錯了，玩家會看不懂戰報在講誰。
@@ -34,7 +34,7 @@ const els = Object.fromEntries(['board', 'turn', 'seats', 'log', 'revealAll', 'r
   .map(id => [id, document.getElementById(id)]));
 
 // 版本號顯示在標題旁邊：Lynch「V123 我想要標示在某處，這樣方便我看」。
-// 值從自己的 import URL 取（?v=252），bump-ui-version.sh 一改就跟著動，不會忘記同步。
+// 值從自己的 import URL 取（?v=253），bump-ui-version.sh 一改就跟著動，不會忘記同步。
 const UI_VERSION = new URL(import.meta.url).searchParams.get('v') ?? '?';
 // 漏斗套件可能被廣告阻擋；載入失敗也不能擋住遊戲。
 // 套件還沒載入前叫到的步驟先排著，載入後補送；被擋就永遠只是排著，不影響任何畫面。
@@ -42,7 +42,7 @@ const UI_VERSION = new URL(import.meta.url).searchParams.get('v') ?? '?';
 const funnelEarly = [];
 const funnel = { step: (s) => { if (funnelEarly.length < 10) funnelEarly.push(s); } };
 const FUNNEL_LOCAL = /^(localhost|127\.|\[::1\])/.test(location.hostname);
-import('./fvs.js?v=252').then(m => {
+import('./fvs.js?v=253').then(m => {
   const F = m.default ?? m.FervelaFunnel;
   // 收集端只收 X.Y 版號（每段最多 2 位），三位數的 249 會被整批退回（v240～v249 漏斗全被丟，10/21 查到）。
   // 所以送「百位.後兩位」：249 → 2.49、250 → 2.50。
@@ -51,7 +51,7 @@ import('./fvs.js?v=252').then(m => {
   F.init({ product: 'army', version: funnelVersion, platform: 'web',
     endpoint: FUNNEL_LOCAL ? '/__funnel_dev' : 'https://t.fervela.ai/e',
     // 「按分享」「從分享進來」：法遵 10/21 核過隱私說明句，條件是只送固定步驟名（測試 server/test/funnel-share.test.mjs）。
-    allow: ['首次打開', '取好代稱', '進入棋局', '確定佈陣', '第一個成果', '按分享', '從分享進來'] });
+    allow: ['首次打開', '取好代稱', '進入棋局', '確定佈陣', '第一個成果', '按分享', '從分享進來', '版本啟動'] });
   funnel.step = (s) => { try { F.step(s); } catch {} };
   funnelEarly.splice(0).forEach(funnel.step);
 }).catch(() => {});
@@ -800,7 +800,7 @@ function openReportNickname(players, code) {
   const p = (t) => { const e = document.createElement('p'); e.textContent = t; return e; };
   const msg = document.createElement('div');
   msg.className = 'modal-empty';
-  wrap.append(p('代稱不恰當（罵人、色情、冒充官方、用了別人的真名），或不想再跟某人同桌？檢舉不會讓對方知道是誰；封鎖之後，他坐進你的桌子你會自動離開，大廳也不會再排他的桌子給你。'));
+  wrap.append(p('代稱不恰當（罵人、色情、冒充官方、用了別人的真名），或不想再跟某人同桌？檢舉不會讓對方知道是誰；封鎖之後，還沒開局時跟他同桌，你會自動離開，那一桌這次就不再排給你。'));
   for (const who of players) {
     const row = document.createElement('div');
     row.className = 'report-row';
@@ -810,11 +810,7 @@ function openReportNickname(players, code) {
     rep.addEventListener('click', async () => {
       rep.disabled = true;
       try {
-        const acc = await ensureAccount();
-        const res = await fetch(`${GAME_ENDPOINT}/report`, { method: 'POST',
-          headers: { 'content-type': 'application/json', authorization: `Bearer ${acc.token}` },
-          body: JSON.stringify({ code, nickname: who.name }) });
-        if (!res.ok) throw new Error(String(res.status));
+        await postAuthed('/report', () => ({ code, nickname: who.name }));
         msg.textContent = '已送出，謝謝你。不想跟他同桌，可以按「封鎖」或「離開」。';
       } catch {
         rep.disabled = false;
@@ -828,7 +824,7 @@ function openReportNickname(players, code) {
     blk.addEventListener('click', () => {
       blockTag(who.tag);
       blk.textContent = '已封鎖'; blk.disabled = true;
-      msg.textContent = `已封鎖「${who.name}」。還沒開局就會幫你離開這一桌；已經開局的話，這一局照常下完。之後不會再跟他同桌。`;
+      msg.textContent = `已封鎖「${who.name}」。還沒開局就會幫你離開這一桌；已經開局的話，這一局照常下完。之後還沒開局時再跟他同桌，會自動幫你離開。`;
       // 還在等人：馬上照封鎖名單重畫一次，該離開就離開
       if (lobbyOpen && session?.roomInfo) setTimeout(() => { if (lobbyOpen) renderLobby(session.roomInfo()); }, 900);
     });
@@ -1421,7 +1417,7 @@ async function showStats() {
     box.append(cap, t);
   }
 
-  const res = { win: S.result?.type === 'win' && S.result.team === 0 };
+  const res = { win: S.result?.type === 'win' && S.result.team === TEAM_OF(mySeat()) };
 
   // 這一局的頭銜：每局都有，講「你這局打得怎麼樣」。
   // 成就是收集（拿過就不再跳），頭銜是即時評語——Lynch 要的是後者
@@ -1511,10 +1507,10 @@ async function saveGameRecord(result) {
     localStorage.setItem(GAMES_KEY, JSON.stringify(all.slice(0, 10)));
     try {
       const room = online ? session.roomInfo() : null;
-      const people = (room?.seats ?? []).filter(s => s && !s.ai);
+      const people = Object.values(room?.seats ?? {}).filter(s => s && !s.ai);
       const humans = online
         ? room?.mode === 'four' ? people.length
-          : new Set(people.map(s => s.playerId ?? s.id ?? s.nickname)).size
+          : new Set(people.map(s => s.tag ?? s.nickname)).size
         : humansInGame().length;
       // 同一間房可以連下好幾局，只用房號會把第二局當成重複；加上步數區分
       recordGame(localStorage, { code: `${gameCode}:${S.plies}`, at, result,
@@ -1797,8 +1793,7 @@ function openMatchLobby() {
     await startOnline(code, { seat });
   };
   const seated = (t) => t.seats.filter(Boolean).length;
-  const hasRoom = (t) => t.status === 'waiting' && t.seats.some(s => !s) && !lbKickedFrom.has(t.code)
-    && !(t.tags ?? []).some(g => g && blockedTags().has(g));    // 坐著我封鎖的人的桌子不排給我
+  const hasRoom = (t) => t.status === 'waiting' && t.seats.some(s => !s) && !lbKickedFrom.has(t.code);   // 有我封鎖的人而自動離開過的桌子也在這裡面
   const pickTable = () => {
     const open = (tables ?? []).filter(hasRoom);
     let tb = open.find(t => t.code === pickCode);

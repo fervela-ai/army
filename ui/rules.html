@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>四國軍棋規則與玩法｜四人暗棋怎麼下</title>
+<meta name="description" content="四國軍棋四人兩兩一隊，對家是隊友。看懂棋子大小、佈陣限制、奪旗勝負與和局條件，再進入網頁開始玩。">
+<link rel="canonical" href="https://army.fervela.ai/ui/rules.html">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://army.fervela.ai/ui/rules.html">
+<meta property="og:title" content="四國軍棋規則與玩法｜四人暗棋怎麼下">
+<meta property="og:description" content="從棋子大小、佈陣到奪旗勝負，用白話看懂四國軍棋。">
+<style>
+  :root { color-scheme: light dark; font: 16px/1.75 system-ui, -apple-system, "PingFang TC", sans-serif; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f7f1e5; color: #272720; }
+  header, main, footer { width: min(100%, 760px); margin: auto; padding: 24px clamp(18px, 5vw, 38px); }
+  header { padding-top: 44px; padding-bottom: 30px; }
+  .eyebrow { margin: 0 0 8px; color: #815539; font-size: .82rem; font-weight: 700; letter-spacing: .14em; }
+  h1 { margin: 0 0 10px; font-size: clamp(1.8rem, 7vw, 2.8rem); line-height: 1.3; }
+  h2 { margin: 0 0 12px; font-size: 1.32rem; line-height: 1.4; }
+  p, ul, ol { margin: 0 0 14px; }
+  ul { padding-left: 1.4em; }
+  li + li { margin-top: 5px; }
+  section { margin-bottom: 16px; padding: 22px; border: 1px solid #dfd2bd; border-radius: 18px; background: #fffdf7; }
+  a { color: #754327; text-underline-offset: 3px; }
+  a:focus-visible { outline: 3px solid #b86c3e; outline-offset: 3px; }
+  .play { display: inline-block; margin-top: 14px; padding: 11px 24px; border-radius: 100px; background: #8d4c2d; color: #fff; font-weight: 700; text-decoration: none; }
+  .play:hover { background: #6e361d; }
+  .rank { padding: 12px 15px; border-radius: 12px; background: #f4ead7; font-weight: 700; overflow-wrap: anywhere; }
+  .qa + .qa { border-top: 1px solid #e4d8c4; padding-top: 16px; }
+  .qa h3 { margin: 0 0 4px; font-size: 1rem; }
+  .qa p { margin-bottom: 16px; }
+  footer { padding-bottom: 50px; text-align: center; }
+  @media (max-width: 420px) { header, main, footer { padding-left: 14px; padding-right: 14px; } section { padding: 19px 17px; } }
+  @media (prefers-color-scheme: dark) {
+    body { background: #171b1b; color: #f2ede1; }
+    section { background: #242a29; border-color: #46504b; }
+    .eyebrow, a { color: #efbb91; }
+    .play { background: #e0a474; color: #241a15; }
+    .play:hover { background: #f0bd94; }
+    .rank { background: #343b37; }
+    .qa + .qa { border-color: #46504b; }
+  }
+</style>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {"@type":"Question","name":"四國軍棋要下載嗎？","acceptedAnswer":{"@type":"Answer","text":"不用下載，打開網頁就能玩。"}},
+    {"@type":"Question","name":"要先註冊帳號嗎？","acceptedAnswer":{"@type":"Answer","text":"不用註冊；進朋友房時取個代稱就能加入。"}},
+    {"@type":"Question","name":"玩四國軍棋要付費嗎？","acceptedAnswer":{"@type":"Answer","text":"不用，現在可以免費玩。"}},
+    {"@type":"Question","name":"手機能玩嗎？","acceptedAnswer":{"@type":"Answer","text":"可以，用手機瀏覽器打開遊戲頁面就能玩。"}},
+    {"@type":"Question","name":"可以跟朋友一起玩嗎？","acceptedAnswer":{"@type":"Answer","text":"可以，開朋友房後把邀請連結傳給朋友，進房後選座位。"}},
+    {"@type":"Question","name":"一個人可以玩嗎？","acceptedAnswer":{"@type":"Answer","text":"可以，選單人練習就能與電腦對局。"}},
+    {"@type":"Question","name":"隱私資料怎麼處理？","acceptedAnswer":{"@type":"Answer","text":"詳見遊戲內隱私說明。"}}
+  ]
+}
+</script>
+</head>
+<body>
+<header><p class="eyebrow">四國軍棋 · 新手規則</p><h1>四國軍棋怎麼玩</h1><p>先花幾分鐘認識棋子、佈陣和勝負，再上桌試一局。</p><a class="play" href="./">開始玩</a></header>
+<main>
+  <section id="intro"><h2>這是什麼</h2><p>四人分成兩隊，坐在對面的兩家是隊友，左右兩家是對手。四人對局是暗棋：你知道自己的棋子，卻看不到隊友和對手的棋子身分，要靠交手結果慢慢推理。</p></section>
+  <section id="pieces"><h2>棋子大小與吃子</h2><p class="rank">司令 ＞ 軍長 ＞ 師長 ＞ 旅長 ＞ 團長 ＞ 營長 ＞ 連長 ＞ 排長 ＞ 工兵</p><p>一般棋子相遇，大的吃小的；同級一起離場。炸彈碰上任何棋子都同歸於盡。地雷不能移動；除工兵與炸彈外，棋子撞上地雷會陣亡，地雷仍留在原位。工兵能拆雷。任何棋子都能取走軍旗，但不能吃隊友的棋子。</p><p>走公路一次走一格；走鐵路可沿直線走多格，路上不能有棋子阻擋。一般棋子可順著外環弧角滑過去，不能在直角路口轉彎；工兵在鐵路上可以轉彎。行營裡的棋子不能被攻擊；棋子進入大本營後便不能再移動。</p></section>
+  <section id="setup"><h2>佈陣規定</h2><p>每家有 25 顆棋子，開局擺滿自己陣地裡的 25 個非行營位置。軍旗只能放在兩個大本營其中之一；三顆地雷只能放最後兩排；炸彈不能放第一排。行營開局要空著。</p></section>
+  <section id="win"><h2>怎麼算贏</h2><p>取走一家的軍旗，該家出局，棋子會從棋盤移除。還得再取走同隊另一家的軍旗，才算整隊獲勝。若某家暫時沒有合法走法，輪到它時會跳過；軍旗尚在就沒有出局。</p></section>
+  <section id="draw"><h2>和局</h2><p>四家都無步可走，或連續 60 步沒有吃子，這局就判和。</p></section>
+  <section id="start"><h2>怎麼開始玩</h2><ul><li>想先練習：一個人進入單人模式，與三家電腦同桌。</li><li>想認識其他玩家：到大廳選一張桌子坐下配對。</li><li>想找朋友：開朋友房，把邀請連結傳給朋友，進房選座位。</li></ul><p><a href="./">前往遊戲頁</a></p></section>
+  <section id="faq"><h2>常見問題</h2>
+    <div class="qa"><h3>四國軍棋要下載嗎？</h3><p>不用下載，打開網頁就能玩。</p></div>
+    <div class="qa"><h3>要先註冊帳號嗎？</h3><p>不用註冊；進朋友房時取個代稱就能加入。</p></div>
+    <div class="qa"><h3>玩四國軍棋要付費嗎？</h3><p>不用，現在可以免費玩。</p></div>
+    <div class="qa"><h3>手機能玩嗎？</h3><p>可以，用手機瀏覽器打開遊戲頁面就能玩。</p></div>
+    <div class="qa"><h3>可以跟朋友一起玩嗎？</h3><p>可以，開朋友房後把邀請連結傳給朋友，進房後選座位。</p></div>
+    <div class="qa"><h3>一個人可以玩嗎？</h3><p>可以，選單人練習就能與電腦對局。</p></div>
+    <div class="qa"><h3>隱私資料怎麼處理？</h3><p>詳見遊戲內隱私說明。</p></div>
+  </section>
+</main>
+<footer><a href="https://fervela.ai/army/">雲帆研創的四國軍棋介紹</a></footer>
+</body>
+</html>

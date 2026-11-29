@@ -7,7 +7,7 @@
 //
 // 換裝置靠「還原碼」：一組抄得下來的短碼，在新裝置貼上就接續同一個帳號。
 // **只有在玩家已經有東西可失去的時候才提出**——那時他才有動機去抄。
-import { GAME_ENDPOINT } from './config.js?v=252';
+import { GAME_ENDPOINT } from './config.js?v=253';
 
 const KEY = 'army-online:account';
 
@@ -28,7 +28,7 @@ const post = async (path, body, token) => {
     body: JSON.stringify(body ?? {}),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error ?? `連線失敗（${res.status}）`);
+  if (!res.ok) throw Object.assign(new Error(data.error ?? `連線失敗（${res.status}）`), { status: res.status });
   return data;
 };
 
@@ -46,6 +46,37 @@ export async function ensureAccount() {
 
 export const currentAccount = () => load();
 
+// 伺服器不認這個權杖（別台把帳號刪了，或權杖到期）：先用還原碼接回，接不回才換一個全新的匿名帳號。
+// 沒有這一段的話，這台會一直拿死權杖去連，而產品沒有登入畫面，永遠連不上。
+// 只換帳號那一筆；代稱、戰績、陣型都留著。連不上網路就丟錯、什麼都不動。
+async function renewAccount(dead) {
+  const now = load();
+  if (now?.token && now.token !== dead.token) return now;      // 別的分頁已經換好了
+  if (dead.recovery) {
+    try { return await redeem(dead.recovery); }
+    catch (e) { if (e.status !== 404) throw e; }
+  }
+  forgetLocalAccount();
+  return ensureAccount();
+}
+
+// 要帶權杖的請求都走這裡：收到 401 就換帳號，再試一次。
+export async function postAuthed(path, makeBody) {
+  const acc = await ensureAccount();
+  try { return await post(path, makeBody?.(acc), acc.token); }
+  catch (e) {
+    if (e.status !== 401) throw e;
+    const fresh = await renewAccount(acc);
+    return post(path, makeBody?.(fresh), fresh.token);
+  }
+}
+
+// WebSocket 連不上時問一下是不是權杖失效；是的話換好並回傳新帳號，不是就回 null。
+export async function accountAfterRefused(acc) {
+  try { await post('/auth/check', {}, acc.token); return null; }
+  catch (e) { return e.status === 401 ? renewAccount(acc) : null; }
+}
+
 // 在新裝置貼上還原碼，接續同一個帳號
 export async function redeem(code) {
   const data = await post('/auth/redeem', { code });
@@ -60,15 +91,14 @@ export async function redeem(code) {
 export async function rotateRecovery() {
   const acc = load();
   if (!acc?.token) throw new Error('還沒有帳號');
-  const data = await post('/auth/rotate', { old: acc.recovery ?? null }, acc.token);
-  save({ ...acc, recovery: data.recovery });
+  const data = await postAuthed('/auth/rotate', (a) => ({ old: a.recovery ?? null }));
+  save({ ...load(), recovery: data.recovery });
   return data.recovery;
 }
 
 // 開一間房，拿到邀請碼
 export async function createRoom({ mode = 'four', fill = 'mate' } = {}) {
-  const acc = await ensureAccount();
-  const data = await post('/room', { mode, fill }, acc.token);
+  const data = await postAuthed('/room', () => ({ mode, fill }));
   return data.code;
 }
 

@@ -7,7 +7,7 @@
 //
 // 換裝置靠「還原碼」：一組抄得下來的短碼，在新裝置貼上就接續同一個帳號。
 // **只有在玩家已經有東西可失去的時候才提出**——那時他才有動機去抄。
-import { GAME_ENDPOINT } from './config.js?v=253';
+import { GAME_ENDPOINT } from './config.js?v=254';
 
 const KEY = 'army-online:account';
 
@@ -97,8 +97,8 @@ export async function rotateRecovery() {
 }
 
 // 開一間房，拿到邀請碼
-export async function createRoom({ mode = 'four', fill = 'mate' } = {}) {
-  const data = await postAuthed('/room', () => ({ mode, fill }));
+export async function createRoom({ mode = 'four', fill = 'mate', turnSeconds = 60 } = {}) {
+  const data = await postAuthed('/room', () => ({ mode, fill, turnSeconds }));
   return data.code;
 }
 

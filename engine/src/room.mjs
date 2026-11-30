@@ -49,20 +49,26 @@ export function nicknameProblem(raw) {
 // ⚠ engine/src 不可以 import engine/ai（單向相依），所以這裡只記「哪些座位是 AI」，
 //    真正的走子由呼叫端（伺服器）算好再送進 play()。
 export const AI_PLAYER = 'ai';
+// §6 由桌長設定出手時間；房間未指定時採一分鐘，手機上也有足夠時間看盤。
+export const DEFAULT_TURN_SECONDS = 60;
 
-export function createRoom({ mode = 'four', code, fill = 'mate', rnd = Math.random } = {}) {
+export function createRoom({ mode = 'four', code, fill = 'mate', turnSeconds = DEFAULT_TURN_SECONDS, rnd = Math.random } = {}) {
   if (!MODES[mode]) throw new Error(`未知模式 ${mode}`);
+  if (!Number.isInteger(turnSeconds) || turnSeconds < 10 || turnSeconds > 300)
+    throw new Error('出手時限須為 10～300 秒');
   return {
     code: code ?? makeInviteCode(rnd),
     // fill：人不滿時空位怎麼補。
     //   'mate'＝由同隊隊友接手（Lynch 定的預設：AI 太弱時，跟 AI 當隊友比自己控兩家更難玩）
     //   'ai'  ＝空位交給電腦（雙人合作模式就是兩人一隊打兩家電腦）
     mode, fill, host: null,
-    status: 'lobby',            // lobby → setup → playing → ended
+    status: 'lobby',            // lobby → setup → playing → ended → setup（同桌再來）
+    round: 1,
     players: new Map(),         // playerId → { id, nickname, connected }
     seats: new Map(),           // seat 0..3 → playerId
     layouts: {}, ready: new Set(),
     setupSeconds: null, setupDeadline: null, game: null,
+    turnSeconds, turnDeadline: null, timeoutStreaks: new Map(), entrusted: new Set(),
   };
 }
 
@@ -71,7 +77,7 @@ const teamsOf = (room, playerId) => new Set(seatsOf(room, playerId).map(TEAM_OF)
 const playersOfTeam = (room, team) =>
   [...new Set(seatsOfTeam(team).map(s => room.seats.get(s)).filter(Boolean))];
 
-export function join(room, { playerId, nickname }) {
+export function join(room, { playerId, nickname, allowLiveJoin = false }) {
   const existing = room.players.get(playerId);
   if (existing) {                                                    // 斷線重連
     existing.connected = true;
@@ -79,7 +85,8 @@ export function join(room, { playerId, nickname }) {
     if (nickname) existing.nickname = cleanNickname(nickname);
     return existing;
   }
-  if (room.status !== 'lobby') throw new Error('遊戲已開始，無法加入');
+  if (room.status !== 'lobby' && !(allowLiveJoin && claimableAiSeats(room).length))
+    throw new Error('遊戲已開始，無法加入');
   const p = { id: playerId, nickname: cleanNickname(nickname), connected: true };
   room.players.set(playerId, p);
   room.host ??= playerId;                                            // 第一個進來的人是主持人
@@ -97,6 +104,16 @@ export function claimSeat(room, playerId, seat) {
   if (mine.length >= MAX_SEATS_PER_PLAYER) throw new Error(`一個人最多只能坐 ${MAX_SEATS_PER_PLAYER} 個位置`);
   const teams = teamsOf(room, playerId);
   if (teams.size && !teams.has(TEAM_OF(seat))) throw new Error('兩個位置必須在同一隊（對家才是隊友）');
+  room.seats.set(seat, playerId);
+  return room;
+}
+
+// 公開桌開局後只可接「原本由電腦補的位」。真人離線時仍持有座位，不能被陌生人搶走。
+export function claimAiSeat(room, playerId, seat) {
+  if (!['setup', 'playing'].includes(room.status)) throw new Error('現在沒有可接手的對局');
+  if (!room.players.has(playerId)) throw new Error('尚未進入房間');
+  if (!claimableAiSeats(room).includes(seat)) throw new Error('這不是可接手的電腦位');
+  if (seatsOf(room, playerId).length) throw new Error('一個人只能坐一個位置');
   room.seats.set(seat, playerId);
   return room;
 }
@@ -147,6 +164,8 @@ export const isAiTurn = (room) =>
 
 // AI 佔的座位（伺服器要幫它們交佈陣）
 export const aiSeats = (room) => SEATS.filter(s => room.seats.get(s) === AI_PLAYER);
+export const claimableAiSeats = (room) => ['setup', 'playing'].includes(room.status)
+  ? aiSeats(room).filter(s => !room.game?.eliminated.has(s)) : [];
 
 // 主持人按開局（或四人坐滿）→ 補齊空位、進入佈陣階段。
 export function startSetup(room, now, { by = null, layoutFactory = defaultLayout } = {}) {
@@ -168,6 +187,30 @@ export function startSetup(room, now, { by = null, layoutFactory = defaultLayout
   for (const s of SEATS) room.layouts[s] = layoutFactory(s);
   room.ready.clear();
   return room;
+}
+
+// 局終留在同一張桌：保留真人座位與名字，離線座位交給電腦，重新產生佈陣。
+export function startRematch(room, now, { layoutFactory = defaultLayout } = {}) {
+  if (room.status !== 'ended') throw new Error('這一局還沒結束');
+  const humans = [...new Set(room.seats.values())]
+    .filter(pid => pid !== AI_PLAYER && room.players.get(pid)?.connected);
+  if (!humans.length) throw new Error('桌上沒有連線中的玩家');
+  for (const [seat, pid] of room.seats) {
+    if (pid === AI_PLAYER || room.players.get(pid)?.connected) continue;
+    if (!room.players.has(AI_PLAYER))
+      room.players.set(AI_PLAYER, { id: AI_PLAYER, nickname: '電腦', connected: true, ai: true });
+    room.seats.set(seat, AI_PLAYER);
+  }
+  if (!humans.includes(room.host)) room.host = humans[0];
+  room.status = 'lobby';
+  room.game = null;
+  room.layouts = {};
+  room.ready.clear();
+  room.turnDeadline = null;
+  room.timeoutStreaks.clear();
+  room.entrusted.clear();
+  room.round++;
+  return startSetup(room, now, { by: room.host, layoutFactory });
 }
 
 export function submitLayout(room, playerId, layoutsBySeat) {
@@ -196,14 +239,18 @@ export function maybeStartGame(room, now) {
   if (!allReady(room) && now < room.setupDeadline) return false;
   room.game = createGame(room.layouts);
   room.status = 'playing';
+  room.turnDeadline = now + room.turnSeconds * 1000;
   return true;
 }
 
-export function play(room, playerId, from, to) {
+export function play(room, playerId, from, to, now = null) {
   if (room.status !== 'playing') throw new Error('遊戲尚未開始');
   if (!seatsOf(room, playerId).includes(room.game.turn)) throw new Error('還沒輪到你');
   const events = applyMove(room.game, from, to);
-  if (room.game.status === 'ended') room.status = 'ended';
+  if (room.game.status === 'ended') {
+    room.status = 'ended';
+    room.turnDeadline = null;
+  } else if (now != null) room.turnDeadline = now + room.turnSeconds * 1000;
   return events;
 }
 
@@ -224,8 +271,11 @@ export function publicState(room) {
       playsTwoSeats: seatsOf(room, pid).length > 1, tag: p.ai ? null : playerTag(pid) };
   }
   return {
-    code: room.code, mode: room.mode, host: room.host ? playerTag(room.host) : null, status: room.status,   // 只給短代碼，不外露帳號編號
+    code: room.code, mode: room.mode, fill: room.fill, round: room.round,
+    host: room.host ? playerTag(room.host) : null, status: room.status,   // 只給短代碼，不外露帳號編號
     seats, setupSeconds: room.setupSeconds, setupDeadline: room.setupDeadline,
+    turnSeconds: room.turnSeconds, turnDeadline: room.turnDeadline,
+    entrustedSeats: [...room.entrusted],
     readySeats: [...room.ready].flatMap(pid => seatsOf(room, pid)),
     result: room.game?.result ?? null,
     // 以下都是公開資訊（手數、誰出局了），畫面要用來算提和門檻與顯示戰況。
@@ -244,6 +294,7 @@ export function stateForPlayer(room, playerId) {
   const p = room.players.get(playerId);
   const mySeats = seatsOf(room, playerId);
   const you = p ? { nickname: p.nickname, seats: mySeats, isHost: room.host === playerId } : null;
+  if (you) you.entrusted = mySeats.some(s => room.entrusted.has(s));
   // 佈陣階段要把**他自己那幾家的佈陣**送給他，否則他看不到自己的棋子、無從調整。
   // 這不算洩漏：那本來就是他的棋。別人的佈陣一個字都不送。
   const yourLayouts = {};

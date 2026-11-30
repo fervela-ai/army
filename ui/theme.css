@@ -412,12 +412,14 @@ body {
 .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18px; }
 .modal input[type="text"] { font: inherit; padding: 9px 12px; border-radius: 10px;
   border: 1px solid var(--line-road); width: 100%; background: #fff; color: var(--ink); }
-.saved-row { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px;
+.saved-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px;
   border: 1px solid #e7dfcc; background: #fff; }
-.saved-name { font-weight: 600; }
+.saved-name { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 .saved-date { color: var(--ink-soft); font-size: 12px; }
-.saved-row .btn { padding: 4px 10px; font-size: 13px; }
+.saved-row .btn { min-height: 44px; padding: 4px 10px; font-size: 13px; }
 .saved-row .spacer { margin-left: auto; }
+.modal-feedback { font-size: 14px; color: var(--ink-soft); }
+.modal-feedback.is-error { color: var(--camp-stroke); font-weight: 600; }
 .modal-empty { color: var(--ink-soft); font-size: 14px; padding: 8px 2px; }
 .modal-note.is-warn { color: var(--camp-stroke); font-weight: 600; }
 .report-row { display: flex; gap: 8px; margin: 8px 0; flex-wrap: wrap; }
@@ -1342,13 +1344,26 @@ button.lb-seat { cursor: pointer; }
   font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text; }
 .lb-copy { padding: 8px 14px; }
 
+/* 單人練習時的小型大廳提示：不佔棋盤排版寬度，375px 也留 12px 邊距。 */
+.lobby-watch {
+  position: fixed; right: 12px; bottom: max(58px, calc(env(safe-area-inset-bottom) + 52px)); z-index: 20;
+  max-width: calc(100vw - 24px); box-sizing: border-box;
+  display: flex; align-items: center; gap: 8px; padding: 7px 8px 7px 12px;
+  border: 1px solid rgba(45,90,58,.45); border-radius: 12px;
+  background: rgba(255,250,240,.96); color: var(--lb-green, #24401f);
+  box-shadow: 0 4px 16px rgba(40,30,15,.2); font-size: 13px; font-weight: 600;
+}
+.lobby-watch span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.lobby-watch .btn { flex: none; padding: 6px 10px; white-space: nowrap; }
+
 @media (max-width: 620px), (max-aspect-ratio: 4/5) {
   .lb-head { padding: max(8px, env(safe-area-inset-top)) 12px 8px; gap: 2px; }
   .lb-label { font-size: 12px; }
   .lb-label::before, .lb-label::after { width: 28px; }
   .lb-pill { font-size: 13.5px; padding: 4px 14px; }
   .lb-foot { gap: 7px; padding: 18px 16px max(10px, env(safe-area-inset-bottom)); }
-  .lb-hint { font-size: 13px; }
+  .lb-hint { font-size: 13px; white-space: normal; min-height: 2.9em; max-width: 330px;
+    display: grid; place-items: center; text-align: center; }
   .lb-actions { flex-direction: column; align-items: center; gap: 9px; }
   .lb-btn { width: min(100%, 330px); min-width: 0; min-height: 46px; }
   .lb-btn--main { min-height: 54px; font-size: 19px; }

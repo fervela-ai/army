@@ -1,22 +1,24 @@
 // 本機測試版。預設「單人（三家電腦）」：你坐下家，其餘三家由 AI 操作。
 // 也可以切成熱座四人（四個人輪流用同一台電腦），那時走完會等你按「換手」才轉視角——
 // 立刻轉視角會讓人看不到自己剛剛走了什麼。
-import { SEATS, TEAM_OF } from '../engine/src/board.mjs?v=253';
-import { randomLayout } from '../engine/src/random-layout.mjs?v=253';
-import { nicknameProblem } from '../engine/src/room.mjs?v=253';
-import { PRIVACY_HTML } from './privacy.js?v=253';
-import { TERMS_HTML } from './terms.js?v=253';
-import { nativeShare, haptic } from './native.js?v=253';
-import { shareEntry } from './share-source.js?v=253';
-import { localSession } from './session.js?v=253';
-import { remoteSession } from './remote-session.js?v=253';
-import { createRoom, postAuthed, currentAccount, redeem, rotateRecovery, deleteAccount } from './account.js?v=253';
-import { RECORD_ENDPOINT, GAME_ENDPOINT, AI_VERSION } from './config.js?v=253';
-import { buildGuide } from './guide.js?v=253';
-import { checkAchievements, ACHIEVEMENTS, unlockedIds, titleFor, noteGame } from './achievements.js?v=253';
-import { createBoardView } from './board.js?v=253';
-import { SFX, setEnabled, VARIANTS, getChoice, setVariant, preview } from './sound.js?v=253';
-import { recordGame, readStats, statsLine } from './tally.js?v=253';
+import { SEATS, TEAM_OF } from '../engine/src/board.mjs?v=254';
+import { randomLayout } from '../engine/src/random-layout.mjs?v=254';
+import { nicknameProblem } from '../engine/src/room.mjs?v=254';
+import { PRIVACY_HTML } from './privacy.js?v=254';
+import { TERMS_HTML } from './terms.js?v=254';
+import { nativeShare, haptic } from './native.js?v=254';
+import { shareEntry } from './share-source.js?v=254';
+import { localSession } from './session.js?v=254';
+import { remoteSession } from './remote-session.js?v=254';
+import { createRoom, postAuthed, currentAccount, redeem, rotateRecovery, deleteAccount } from './account.js?v=254';
+import { RECORD_ENDPOINT, GAME_ENDPOINT, AI_VERSION } from './config.js?v=254';
+import { drawReasonText, recordMeta } from './say-what-we-do.js?v=254';
+import { buildGuide } from './guide.js?v=254';
+import { checkAchievements, ACHIEVEMENTS, unlockedIds, titleFor, noteGame } from './achievements.js?v=254';
+import { createBoardView } from './board.js?v=254';
+import { SFX, setEnabled, VARIANTS, getChoice, setVariant, preview } from './sound.js?v=254';
+import { recordGame, readStats, statsLine } from './tally.js?v=254';
+import { normalizeRoomCode, checkRoomCode } from './room-code.mjs?v=254';
 
 // 座位名稱隨模式而變：合作模式的對家是「夥伴」，敵對模式的對家可能是「你自己的另一家」。
 // 名字錯了，玩家會看不懂戰報在講誰。
@@ -26,7 +28,7 @@ const mySeat = () => session?.seatsOwnedBy?.()?.[0] ?? 0;
 const SAVE_KEY = 'army-online:layouts:v2';
 const GAMES_KEY = 'army-online:games';
 const PLAYER_KEY = 'army-online:player';      // 玩家代稱，問過一次就記住
-const CURRENT_KEY = 'army-online:current';   // 進行中的棋局，中途中斷也不會遺失        // 保留最近幾局的完整棋譜，供事後分析   // { 名稱: { seat, layout, savedAt } }
+const CURRENT_KEY = 'army-online:current';   // 進行中的單人棋局；舊格式不拿來續局
 const els = Object.fromEntries(['board', 'turn', 'seats', 'log', 'revealAll', 'restart', 'mode', 'soundOn', 'home',
   'setupbar', 'setupWho', 'setupTimer', 'setupHint', 'btnRandom', 'btnName', 'btnSave', 'btnLoad', 'btnConfirm', 'btnOtherSeat',
   'overlay', 'overlayEmblem', 'overlayTitle', 'overlaySub', 'overlayCode', 'overlayAgain', 'overlayShare',
@@ -34,7 +36,7 @@ const els = Object.fromEntries(['board', 'turn', 'seats', 'log', 'revealAll', 'r
   .map(id => [id, document.getElementById(id)]));
 
 // 版本號顯示在標題旁邊：Lynch「V123 我想要標示在某處，這樣方便我看」。
-// 值從自己的 import URL 取（?v=253），bump-ui-version.sh 一改就跟著動，不會忘記同步。
+// 值從自己的 import URL 取（?v=254），bump-ui-version.sh 一改就跟著動，不會忘記同步。
 const UI_VERSION = new URL(import.meta.url).searchParams.get('v') ?? '?';
 // 漏斗套件可能被廣告阻擋；載入失敗也不能擋住遊戲。
 // 套件還沒載入前叫到的步驟先排著，載入後補送；被擋就永遠只是排著，不影響任何畫面。
@@ -42,7 +44,7 @@ const UI_VERSION = new URL(import.meta.url).searchParams.get('v') ?? '?';
 const funnelEarly = [];
 const funnel = { step: (s) => { if (funnelEarly.length < 10) funnelEarly.push(s); } };
 const FUNNEL_LOCAL = /^(localhost|127\.|\[::1\])/.test(location.hostname);
-import('./fvs.js?v=253').then(m => {
+import('./fvs.js?v=254').then(m => {
   const F = m.default ?? m.FervelaFunnel;
   // 收集端只收 X.Y 版號（每段最多 2 位），三位數的 249 會被整批退回（v240～v249 漏斗全被丟，10/21 查到）。
   // 所以送「百位.後兩位」：249 → 2.49、250 → 2.50。
@@ -144,7 +146,8 @@ let recentMoves = [];
 let drawAskedAt = -1;                 // 上次問過「要不要和局」是第幾手，避免一直跳視窗
 // S = 最近一次的快照。refresh() 是同步的，所以畫面永遠畫 S，由 sync() 負責更新它。
 let S = { status: 'setup', turn: null, plies: 0, setupDeadline: 0, readySeats: new Set(),
-  board: null, displayBoard: null, result: null, eliminated: new Set(), revealedFlags: new Set() };
+  board: null, displayBoard: null, result: null, eliminated: new Set(), revealedFlags: new Set(),
+  entrustedSeats: new Set() };
 
 // 每一局一個代號，格式 YYMMDD-XXX（例如 260829-A7K）。
 // 日期用玩家本地時間，這樣在棋譜清單裡一眼就知道是哪一天下的——
@@ -227,6 +230,10 @@ const mode = () => MODES[els.mode.value] ?? MODES.solo;
 // （session 還沒建立時退回本機那張表，newGame 一開始就會用到。）
 const controllers = () => session?.controllers ?? mode().controllers;
 const solo = () => els.mode.value === 'solo';
+const recordDetails = () => recordMeta({
+  online: !!online, localMode: els.mode.value, room: online ? session?.roomInfo?.() : null,
+  aiVersion: AI_VERSION, useSearch: els.useSearch.checked,
+});
 const humansInGame = () => [...new Set(controllers().filter(c => c !== 'ai'))];
 // 熱座：現在坐在電腦前面的是誰（'A' 或 'B'）
 let activeHuman = 'A';
@@ -243,7 +250,11 @@ async function sync() {
 }
 
 async function newGame() {
+  stopLobbyWatch();
+  updateLiveInvite({});
   clearInterval(ticker);
+  // 明確選「開新局」才清掉上一局；單純回首頁仍可接續。
+  try { localStorage.removeItem(CURRENT_KEY); } catch { /* 無痕模式 */ }
   // 從連線局按「重新開局」：一定要先把連線收掉。
   // 不收的話，舊房間還在推狀態，一推就把新開的這一局蓋回去——
   // 畫面上就是「按了重新開局沒反應」（Lynch 實測）。
@@ -281,11 +292,87 @@ async function newGame() {
   await sync();
 }
 
+// 只存單人局，逐手棋譜是唯一的還原來源；不另存一份可能與棋譜不一致的盤面。
+async function saveCurrentSolo() {
+  if (online || !solo()) return;
+  try {
+    const state = await session.snapshot(0);
+    if (state.status !== 'playing') { localStorage.removeItem(CURRENT_KEY); return; }
+    const rec = await session.record();
+    localStorage.setItem(CURRENT_KEY, JSON.stringify({
+      saveVersion: 1, mode: 'solo', at: Date.now(), code: gameCode,
+      player: playerName(), uiVersion: UI_VERSION, ...recordDetails(), ...rec,
+      plies: rec.moves.length, logs: logLines, useSearch: els.useSearch.checked,
+    }));
+  } catch { /* 儲存失敗不擋棋局 */ }
+}
+
+function readSoloSave() {
+  try {
+    const raw = localStorage.getItem(CURRENT_KEY);
+    if (!raw) return null;
+    const saved = JSON.parse(raw);
+    if (saved?.mode !== 'solo') return null; // 舊連線棋譜仍留給既有補傳流程
+    if (saved.saveVersion !== 1 || typeof saved.code !== 'string'
+        || !Array.isArray(saved.logs) || !Array.isArray(saved.moves)
+        || saved.plies !== saved.moves.length)
+      throw new Error('舊版續局格式');
+    // 先交給裁判重播驗證；格式壞了就安靜丟掉，不把壞檔顯示成能接續的局。
+    localSession({ names: MODES.solo.names, resume: saved });
+    return saved;
+  } catch {
+    try { localStorage.removeItem(CURRENT_KEY); } catch { /* 無痕模式 */ }
+    return null;
+  }
+}
+
+async function resumeSolo(saved) {
+  try {
+    const restored = localSession({ names: MODES.solo.names,
+      useSearch: () => els.useSearch.checked, resume: saved });
+    clearInterval(ticker);
+    els.mode.value = 'solo';
+    els.useSearch.checked = !!saved.useSearch;
+    session = restored; online = null; activeHuman = 'A'; setupSeat = 0;
+    myLayout = await session.layout(0); myLayoutSeat = 0;
+    gameCode = saved.code; els.gameCode.textContent = gameCode;
+    selected = null; moves = []; busy = false; viewSeatOverride = null; pinnedLog = null;
+    resultShown = false; lastMove = null; recentMoves = []; drawAskedAt = -1;
+    logLines = saved.logs.filter(l => l && typeof l.text === 'string').slice(0, 60);
+    els.overlay.hidden = true;
+    closeModal(); hideLanding(); hint('');
+    startTicker();
+    await sync();
+    funnel.step('進入棋局');
+  } catch {
+    try { localStorage.removeItem(CURRENT_KEY); } catch { /* 無痕模式 */ }
+    closeModal();
+    await newGame();
+    return;
+  }
+  runAIs();
+}
+
+function offerSoloResume() {
+  const saved = readSoloSave();
+  if (!saved) return false;
+  const body = textBlock(`上一局已下 ${saved.plies} 手，可以從原來的盤面接著下。`);
+  showModal({ title: '繼續上一局？', body, actions: [
+    { label: '開新局', onClick: () => { closeModal(); enterGame('solo', { fresh: true }); } },
+    { label: '繼續上一局', primary: true, onClick: async () => {
+      await askNickname();
+      await resumeSolo(saved);
+    } },
+  ] });
+  return true;
+}
+
 // ── 連線對局 ──────────────────────────────────────────────
 // 跟 newGame 幾乎一樣，差別只在 session 換成 remoteSession、而且不由前端驅動電腦。
 // 座位、暱稱、誰先走全部由伺服器決定，這裡只負責「拿到狀態就重畫」。
 let online = null;                 // { code } ——非 null 代表這局是連線局
 let myLayoutSeat = null;           // myLayout 現在裝的是哪一家的陣型
+let enteredOnlineRound = null;
 
 // 使用條款（法遵 10/21 定稿，App Store 1.2）：第一次玩多人連線前按一次「同意」，記在本機。
 // 原稿 docs/法遵文字/使用條款.md，顯示用 ui/terms.js，測試逐字比對。
@@ -314,6 +401,9 @@ function openTerms() {
 document.getElementById('ldTerms')?.addEventListener('click', (event) => { event.preventDefault(); openTerms(); });
 
 async function startOnline(code, { seat = null } = {}) {
+  blockCheckCode = seat != null ? code : null;
+  stopLobbyWatch();
+  updateLiveInvite({});
   clearInterval(ticker);
   if (!(await agreeTerms())) {
     // 不同意就不連線：回首頁單機（網址上的房號也拿掉，免得一重整又被問）
@@ -327,6 +417,10 @@ async function startOnline(code, { seat = null } = {}) {
   // 很可能是之前某一間房留下的，進新房時又被畫出來（10/10 查到）。
   lobbyError = '';
   online = { code };
+  enteredOnlineRound = null;
+  resultSaveRound = null;
+  resultSavePromise = Promise.resolve();
+  lastEndedSource = null;
   gameCode = code;
   els.gameCode.textContent = code;
   try {
@@ -334,6 +428,13 @@ async function startOnline(code, { seat = null } = {}) {
       code,
       nickname: playerName(),
       onState: (u) => { queueRemote(u); },
+      onGameEnd: (ended) => {
+        if (resultSaveRound === ended.round) return;
+        lastEndedSource = { code: ended.code, round: ended.round, plies: ended.plies,
+          room: ended, record: ended.record, result: ended.result };
+        resultSaveRound = ended.round;
+        resultSavePromise = saveGameRecord(ended.result, lastEndedSource);
+      },
       // 重連時把戰報接回來（Lynch 實測：重新整理之後，先前的紀錄整個消失）。
       // 只用公開資訊重建：誰、從哪走到哪、結果——沒有任何棋子身分。
       onHistory: (history) => {
@@ -349,6 +450,13 @@ async function startOnline(code, { seat = null } = {}) {
       onError: (msg) => {
         if (msg === ignoreLobbyError) { ignoreLobbyError = ''; return; }
         addLog(msg, true);
+        if (seat != null && /不是可接手的電腦位|這個位置已經有人/.test(msg)) {
+          showModal({ title: '座位剛被接走了', body: textBlock('回大廳選另一個位置。'),
+            actions: [{ label: '回大廳', primary: true, onClick: () => {
+              session?.close?.(); online = null; closeModal(); openMatchLobby();
+            } }] });
+          return;
+        }
         if (lobbyOpen) { lobbyError = msg; renderLobby(session.roomInfo()); return; }
         refresh();
       },
@@ -363,10 +471,12 @@ async function startOnline(code, { seat = null } = {}) {
       title: '連不上這間房',
       body: textBlock((e.message ?? '請確認邀請連結是否正確')
         + '　房號可能打錯了，或這間房已經結束。'),
-      actions: [
-        { label: '重新輸入房號', primary: true, onClick: () => { closeModal(); openOnlineMenu(code); } },
-        { label: '回首頁', onClick: () => { closeModal(); if (landing) landing.hidden = false; } },
-      ],
+      actions: seat != null
+        ? [{ label: '回大廳', primary: true, onClick: () => { closeModal(); openMatchLobby(); } }]
+        : [
+          { label: '重新輸入房號', primary: true, onClick: () => { closeModal(); openOnlineMenu(code); } },
+          { label: '回首頁', onClick: () => { closeModal(); if (landing) landing.hidden = false; } },
+        ],
     });
     return;
   }
@@ -430,9 +540,18 @@ async function playRemote({ prev, events }) {
 async function syncOnline() {
   const info = session?.roomInfo?.();
   if (!info) return;
-  if (session.seatsOwnedBy()?.length) funnel.step('進入棋局');
+  updateLiveInvite(info);
+  if (info.status === 'playing' && session.seatsOwnedBy()?.length && enteredOnlineRound !== info.round) {
+    funnel.step('進入棋局');
+    enteredOnlineRound = info.round;
+  }
   if (info.status === 'lobby') { renderLobby(info); return; }
   closeLobbyPageIfOpen();
+  if (S?.round != null && S.round !== info.round) {
+    selected = null; moves = []; logLines = []; lastMove = null; recentMoves = [];
+    pinnedLog = null; drawAskedAt = -1; resultShown = false;
+    els.overlay.hidden = true;
+  }
   setupSeat = session.seatsOwnedBy()[0] ?? 0;
   // ⚠ 一定要在「座位換了」的時候重抓陣型。
   //    只看 status 有沒有變是不夠的：先玩過一局單人再進房間的人，myLayout 還是上一局
@@ -452,6 +571,8 @@ let lobbyOpen = false;            // 等人畫面（某一間房的座位表）�
 // 從配對大廳點座位、正在連那一桌：連上之前大廳頁先留著，連上後由等人畫面接手；
 // 萬一那一桌已經開打，syncOnline 要記得把大廳頁收掉（否則它會蓋在棋盤上）。
 let lbJoining = false;
+// 中途接手電腦位是開局後才坐進去的：第一次拿到那桌狀態時也要查封鎖（隱私說明寫的是「同桌會自動離開」）。
+let blockCheckCode = null;
 // 大廳裡被伺服器拒絕的訊息要顯示在大廳上。原本只寫進戰報，而戰報被大廳視窗蓋住，
 // 玩家按了沒反應又看不到理由（Lynch：「我怎麼好像不能選位置」）。
 let lobbyError = '';
@@ -509,6 +630,34 @@ const lbButton = (cls, label, onClick) => {
   return b;
 };
 
+const roomInviteLink = (code) => `${location.origin}${location.pathname}?from=invite#${code}`;
+async function inviteFriend(code, button) {
+  const link = roomInviteLink(code);
+  funnel.step('按分享');
+  if (nativeShare({ title: '四國軍棋', text: '來跟我下四國軍棋：點連結直接坐下，不用下載、不用註冊', url: link })) return;
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: '四國軍棋', text: '來跟我下四國軍棋：點連結直接坐下，不用下載、不用註冊', url: link });
+      return;
+    } catch (e) { if (e?.name === 'AbortError') return; }
+  }
+  await navigator.clipboard?.writeText(link);
+  button.textContent = '已複製 ✓';
+  setTimeout(() => { button.textContent = '邀請朋友'; }, 1600);
+}
+
+let liveInviteButton = null;
+function updateLiveInvite(info) {
+  if (!els.moreBox) return;
+  const show = info.isPublic && ['setup', 'playing'].includes(info.status)
+    && (info.you?.seats?.length ?? 0) > 0 && Object.values(info.seats ?? {}).some(s => s.ai);
+  if (!show) { liveInviteButton?.remove(); liveInviteButton = null; return; }
+  if (!liveInviteButton) {
+    liveInviteButton = lbButton('btn', '邀請朋友', () => inviteFriend(info.code, liveInviteButton));
+    els.moreBox.prepend(liveInviteButton);
+  }
+}
+
 // 上方：（返回）＋代稱，小字標籤，深綠大標題，人數膠囊。extra 放在膠囊下面（戰績卡）。
 function lbHead({ label, title, pill, onBack = null, onRename, pillSide = null, extra = null }) {
   const { mk } = lb;
@@ -536,6 +685,9 @@ function lbStatsCard() {
   try { st = readStats(localStorage); } catch { st = { played: 0 }; }
   const card = mk('div', 'lb-stats');
   card.append(mk('div', 'lb-stats-title', '你的戰績'));
+  const achievementsButton = lbButton('btn btn--tiny', '成就', openAchievementList);
+  achievementsButton.title = `查看成就清單（${unlockedIds().length}/${ACHIEVEMENTS.length}）`;
+  card.append(achievementsButton);
   if (!st.played) {
     card.classList.add('is-empty');
     card.append(mk('div', 'lb-stats-empty', '還沒下過，先來一局吧'));
@@ -552,6 +704,30 @@ function lbStatsCard() {
   cells.append(cell('已下', st.played, '局'), cell('贏', st.wins, '局'), cell('勝率', rate, '%'));
   card.append(cells, mk('div', 'lb-stats-sub', `跟真人 ${st.vsHuman} 局・跟電腦 ${st.vsAI} 局`));
   return card;
+}
+
+function openAchievementList() {
+  const unlocked = new Set(unlockedIds());
+  const body = document.createElement('div');
+  body.className = 'ach';
+  const count = document.createElement('p');
+  count.className = 'ach-progress';
+  count.textContent = `已解鎖 ${unlocked.size} / ${ACHIEVEMENTS.length}`;
+  body.append(count);
+  for (const a of ACHIEVEMENTS) {
+    const row = document.createElement('div');
+    row.className = 'ach-item';
+    const name = document.createElement('span');
+    name.className = 'ach-name';
+    name.textContent = `${unlocked.has(a.id) ? '✓' : '🔒'} ${a.name}`;
+    const detail = document.createElement('span');
+    detail.className = 'ach-desc';
+    detail.textContent = a.desc;
+    row.append(name, detail);
+    body.append(row);
+  }
+  showModal({ title: '成就清單', body,
+    actions: [{ label: '關閉', primary: true, onClick: closeModal }] });
 }
 
 // 一個座位：疊在背景椅子上的元素。三種狀態——
@@ -590,7 +766,7 @@ function lbSeat({ pos, who = null, onSit = null, plate = null, meta = '', action
 
 // 下方：（房號大字＋複製邀請連結）、一行說明（有錯誤時換成錯誤）、主按鈕、次按鈕、（規則說明）。
 // 說明那一行永遠佔一行：錯誤出現或消失時，按鈕跟椅子都不會被推動。
-function lbFoot({ room = null, hint = '', error = '', primary = null, secondary = null, links = false, report = null }) {
+function lbFoot({ room = null, hint = '', error = '', primary = null, secondary = null, links = false, report = null, extraLink = null }) {
   const { mk } = lb;
   const parts = [];
   if (room) parts.push(room);
@@ -606,9 +782,10 @@ function lbFoot({ room = null, hint = '', error = '', primary = null, secondary 
   }
   if (secondary) acts.append(lbButton('btn lb-btn', secondary.label, secondary.onClick));
   parts.push(acts);
-  if (report && !links) {
+  if ((report || extraLink) && !links) {
     const lk = mk('div', 'lb-links');
-    lk.append(lbButton('lb-link', '檢舉代稱', report));
+    if (extraLink) lk.append(lbButton('lb-link', extraLink.label, extraLink.onClick));
+    if (report) lk.append(lbButton('lb-link', '檢舉代稱', report));
     parts.push(lk);
   }
   if (links) {
@@ -645,9 +822,10 @@ function renderLobby(info) {
       } }] });
     return;
   }
-  // 封鎖過的人坐進這一桌（還沒開局）：替他離開，回大廳或首頁。開局後就不打斷，下一桌再擋。
-  const blockedHere = info.status === 'lobby'
+  // 封鎖過的人坐進這一桌（還沒開局，或我剛中途接手）：替他離開，回大廳或首頁。其他開局後的情況不打斷，下一桌再擋。
+  const blockedHere = (info.status === 'lobby' || blockCheckCode === info.code)
     && SEATS.some(x => info.seats?.[x]?.tag && blockedTags().has(info.seats[x].tag));
+  if (blockCheckCode === info.code && info.status !== 'lobby') blockCheckCode = null;   // 只查剛接手那一次
   if (blockedHere) {
     lobbyOpen = false;
     lbKickedFrom.add(info.code);
@@ -664,7 +842,6 @@ function renderLobby(info) {
   }
   // 用 # 而不是 ?room=：短、好念、好打，而且靜態站不需要任何路由設定就吃得下。
   // Lynch：「我希望網址精簡一點，譬如不要有 ?room 這樣太難打字。」
-  const link = `${location.origin}${location.pathname}?from=invite#${info.code}`;   // from：只分來源，不帶人
 
   // 座位照棋盤的相對位置擺在四張椅子上。已經入座的人：自己一定在下方，其餘照行棋順序
   // 逆時針擺（右、對面、左）——那正是開局後畫面會呈現的樣子。還沒入座的人：以 1 號位為基準。
@@ -714,39 +891,21 @@ function renderLobby(info) {
   const pill = pub ? `${humans}／4，坐滿自動開局`
     : (humans < 4 ? `${humans}／4，人不滿也可以開始` : '4／4，到齊了');
 
-  // 朋友房：房號大字＋邀請朋友。公開桌不必找人，不放這一列。
+  // 公開桌也能把正在玩的桌號分享給朋友，朋友可直接接電腦位。
   let room = null;
-  if (!pub) {
+  {
     room = lb.mk('div', 'lb-room');
     const box = lb.mk('div', 'lb-room-code');
     box.append(lb.mk('span', 'lb-room-k', '房號'), lb.mk('b', '', info.code));
     const copy = lbButton('btn lb-copy', '邀請朋友');
-    copy.addEventListener('click', async () => {
-      funnel.step('按分享');
-      if (nativeShare({ title: '四國軍棋', text: '來跟我下一局四國軍棋：點連結直接坐下，不用下載、不用註冊', url: link })) return;
-      if (navigator.share) {
-        try {
-          await navigator.share({
-            title: '四國軍棋',
-            text: '來跟我下一局四國軍棋：點連結直接坐下，不用下載、不用註冊',
-            url: link,
-          });
-          return;
-        } catch (e) {
-          if (e?.name === 'AbortError') return;
-        }
-      }
-      navigator.clipboard?.writeText(link);
-      copy.textContent = '已複製 ✓';
-      setTimeout(() => { copy.textContent = '邀請朋友'; }, 1600);
-    });
+    copy.addEventListener('click', () => inviteFriend(info.code, copy));
     room.append(box, copy);
   }
 
   let hint;
   const myReady = pub && mine.length ? pub.ready.includes(mine[0]) : false;
   if (!mine.length) hint = '點一張空椅子坐下';
-  else if (pub) hint = info.isHost ? '其他人都按了「我準備好了」，就能提早開局'
+  else if (pub) hint = info.isHost ? '坐滿 4 人自動開，或你現在就開、空位由電腦補'
     : (myReady ? '等桌主開局，坐滿四人也會自動開始' : '按「我準備好了」，桌主就能提早開局');
   else hint = '對面是隊友，左右是敵人；開局後你一律在下方';
 
@@ -761,6 +920,15 @@ function renderLobby(info) {
   const secondary = { label: '離開', onClick: () => {
     session?.close?.(); online = null; lobbyOpen = false; lbHide(); newGame();
   } };
+  const extraLink = !pub && info.mode === 'two' && info.fill === 'mate' && mine.length && humans === 1
+    ? { label: '改成四人加電腦', onClick: async () => {
+      session?.close?.(); online = null; lobbyOpen = false; lbHide();
+      try {
+        const code = await createRoom({ mode: 'four', fill: 'ai', turnSeconds: info.turnSeconds });
+        await startOnline(code);
+      } catch (e) { showModal({ title: '開房失敗', body: textBlock(e?.message ?? '請稍後再試'),
+        actions: [{ label: '回多人連線', primary: true, onClick: () => { closeModal(); openOnlineMenu(); } }] }); }
+    } } : null;
 
   lobbyOpen = true;
   lbShow('room');
@@ -770,7 +938,7 @@ function renderLobby(info) {
   // 檢舉代稱（法遵 10/21、App Store：公開給陌生人看的文字要能檢舉）：只列同桌其他真人
   const others = othersInRoom(info, mine);
   lbFoot({ room, hint, error: lobbyError, primary, secondary,
-    report: others.length ? () => openReportNickname(others, info.code) : null });
+    report: others.length ? () => openReportNickname(others, info.code) : null, extraLink });
   lb.fit();
 }
 
@@ -936,6 +1104,7 @@ async function confirmSetup() {
     clearInterval(ticker);
     addLog('開局', true);
     await sync();
+    await saveCurrentSolo();
     afterStart();
     return;
   }
@@ -993,6 +1162,15 @@ async function doMove(seat, from, to) {
   const { events, move, before: beforeBoard } =
     await session.move(seat, from, to, { viewer: viewSeat(), reveal: els.revealAll.checked });
   const { path, piece } = move;
+  for (const e of events) {
+    if (e.type === 'move') addLog(`${nameOf(e.seat)}：${OUTCOME_TEXT[e.outcome]}`, false,
+      { from: e.from, to: e.to, seat: e.seat });
+    if (e.type === 'flagRevealed') addLog(`${nameOf(e.seat)} 司令陣亡，軍旗顯露`, true);
+    if (e.type === 'eliminated') addLog(`${nameOf(e.seat)} 被扛旗，全軍覆沒`, true);
+    if (e.type === 'end') addLog(e.team != null ? `隊${e.team === 0 ? 'A' : 'B'} 獲勝` : '和局', true);
+  }
+  // 裁判已完成走子就立刻存，分頁即使在動畫途中關閉也不會漏掉這一手。
+  await saveCurrentSolo();
 
   moves = []; selected = null; lastMove = null;
   // 動畫期間畫的是舊盤面，並把移動中的那顆藏起來（由分身代勞）
@@ -1004,28 +1182,14 @@ async function doMove(seat, from, to) {
   myAnim = view.animateMove({ from, to, seat, outcome: move.outcome, piece, path });
   await myAnim;
   (SFX_BY_OUTCOME[move.outcome] ?? null)?.();
+  if (events.some(e => e.type === 'flagRevealed')) SFX.alarm();
+  if (events.some(e => e.type === 'eliminated')) SFX.flag();
   if (move.outcome !== 'moved') haptic('heavy');
 
   lastMove = { from, to, seat, path };                       // 留下痕跡，讓大家看清楚誰動了什麼
   // 你自己出手＝把上一輪的痕跡清掉，重新累積這一輪其他家的走法
   if (seat === 0) recentMoves = [lastMove];
   else recentMoves = [...recentMoves.filter(m => m.seat !== seat), lastMove].slice(-4);
-  // 棋譜含實際身分（連線層才知道），事後才分析得出「這一步好不好」
-  try {
-    const rec = await session.record();
-    localStorage.setItem(CURRENT_KEY, JSON.stringify({
-      at: Date.now(), code: gameCode, player: playerName(), aiVersion: AI_VERSION, uiVersion: UI_VERSION,
-      ...rec, plies: S.plies,
-      ai: els.useSearch.checked ? 'search' : 'heuristic',
-    }));
-  } catch { /* 存不下不影響遊戲 */ }
-  for (const e of events) {
-    if (e.type === 'move') addLog(`${nameOf(e.seat)}：${OUTCOME_TEXT[e.outcome]}`, false,
-      { from: e.from, to: e.to, seat: e.seat });
-    if (e.type === 'flagRevealed') { addLog(`${nameOf(e.seat)} 司令陣亡，軍旗顯露`, true); SFX.alarm(); }
-    if (e.type === 'eliminated') { addLog(`${nameOf(e.seat)} 被扛旗，全軍覆沒`, true); SFX.flag(); }
-    if (e.type === 'end') addLog(e.team != null ? `隊${e.team === 0 ? 'A' : 'B'} 獲勝` : '和局', true);
-  }
   await sync();
   maybeAskDraw();
 }
@@ -1038,8 +1202,17 @@ function maybeAskDraw() {
   const override = Number(new URLSearchParams(location.search).get('drawAsk'));
   const threshold = Number.isFinite(override) && override > 0 ? override : (S.liveSeats ?? 4) * 8;
   if (S.pliesSinceCapture < threshold) return;
+  if (online && drawAskedAt >= 0) return;
   if (drawAskedAt >= 0 && S.pliesSinceCapture - drawAskedAt < threshold) return;   // 問過就隔一輪再問
   drawAskedAt = S.pliesSinceCapture;
+  if (online) {
+    showModal({
+      title: '連線版還不能提和',
+      body: textBlock('連線版還不能提和，請繼續下棋。'),
+      actions: [{ label: '繼續下', primary: true, onClick: closeModal }],
+    });
+    return;
+  }
   const note = document.createElement('div');
   note.className = 'modal-note';
   note.textContent = `已經 ${S.pliesSinceCapture} 手沒有人吃子（場上還有 ${S.liveSeats} 家）。`
@@ -1088,6 +1261,7 @@ async function onPlayClick(id) {
   // 連線版：只看「現在輪到的那家是不是我的」。沒輪到就什麼都別做。
   if (online) {
     if (!session.seatsOwnedBy().includes(S.turn)) { hint('還沒輪到你'); return; }
+    if (S.entrustedSeats?.has(S.turn)) { hint('託管中，點「託管中・點此接手」取消'); return; }
   } else if (ownerOfSeat(seat) !== activeHuman) {
     // 熱座：輪到另一個人時，要先按「換手」才能動棋，避免替別人下錯
     hint(`輪到 ${nameOf(seat)}，請先按換手`); return;
@@ -1096,8 +1270,9 @@ async function onPlayClick(id) {
 
   if (selected && moves.includes(id)) {
     busy = true;
-    await doMove(seat, selected, id);
-    busy = false;
+    try { await doMove(seat, selected, id); }
+    catch (e) { hint(e?.message ?? '走子失敗，請再試一次', true); }
+    finally { busy = false; }
     await runAIs();                                          // 先讓電腦把它們的棋走完
     // 換人了才停下來等交接。同一個人接著走（例如一人控兩家）就不用停。
     if (!online && S.status === 'playing' && !isAI(currentSeat()) && ownerOfSeat(currentSeat()) !== activeHuman) {
@@ -1167,6 +1342,9 @@ let wasMyTurn = false;
 // 做法刻意避開「多一塊東西」：標題那行本來就在，只是換色＋加一顆會呼吸的點；
 // 棋盤用 inset 的外框發光。兩者都不佔版面，手機上棋盤不會被推動。
 function paintTurn(myTurn) {
+  const entrusted = online && session?.seatsOwnedBy?.().some(s => S.entrustedSeats?.has(s));
+  const secondsLeft = online && S.status === 'playing' && Number.isFinite(S.turnDeadline)
+    ? Math.max(0, Math.ceil((S.turnDeadline - Date.now()) / 1000)) : null;
   els.turn.classList.toggle('is-my-turn', myTurn);
   els.board.classList.toggle('is-my-turn', myTurn);
   // 側邊那條橫幅：Lynch 要「換你囉」這種話出現在旁邊，不是只有標題變色。
@@ -1175,14 +1353,35 @@ function paintTurn(myTurn) {
     els.turnBanner.textContent =
       S.status === 'setup' ? '佈陣中'
       : S.status === 'ended' ? '這一局結束了'
+      : entrusted ? '託管中・點此接手'
       : myTurn ? '換你囉'
       : S.turn != null ? `等 ${nameOf(S.turn)} 出手…`
       : '';
+    if (!entrusted && secondsLeft != null)
+      els.turnBanner.textContent += `・剩 ${secondsLeft} 秒`;
+    els.turnBanner.setAttribute('role', entrusted ? 'button' : 'status');
+    els.turnBanner.tabIndex = entrusted ? 0 : -1;
+    els.turnBanner.style.cursor = entrusted ? 'pointer' : '';
   }
   // 連線版才提示聲：那時你可能在做別的事，等對手等很久。
   if (myTurn && !wasMyTurn && online && els.soundOn.checked) SFX.select();
   wasMyTurn = myTurn;
 }
+
+// 倒數只更新橫幅；計時器重畫整盤會吃掉棋盤點擊。
+setInterval(() => {
+  if (online && S.status === 'playing')
+    paintTurn(S.turn != null && !S.entrustedSeats?.has(S.turn)
+      && (session?.seatsOwnedBy?.() ?? []).includes(S.turn));
+}, 1000);
+
+els.turnBanner?.addEventListener('click', () => {
+  if (online && session?.seatsOwnedBy?.().some(s => S.entrustedSeats?.has(s)))
+    session.cancelEntrust?.();
+});
+els.turnBanner?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); els.turnBanner.click(); }
+});
 
 function refresh() {
   const inSetup = S.status === 'setup';
@@ -1191,6 +1390,7 @@ function refresh() {
   els.setupbar.hidden = !inSetup;
 
   paintTurn(S.status === 'playing' && S.turn != null && !isAI(S.turn)
+    && !S.entrustedSeats?.has(S.turn)
     && (online ? (session.seatsOwnedBy?.() ?? []).includes(S.turn)
                : ownerOfSeat(S.turn) === activeHuman));
 
@@ -1223,7 +1423,8 @@ function refresh() {
   } else if (viewSeatOverride != null) {
     els.turn.textContent = `你走完了，換 ${nameOf(currentSeat())}`;
   } else {
-    els.turn.textContent = busy ? `${nameOf(currentSeat())} 思考中…`
+    els.turn.textContent = S.entrustedSeats?.has(currentSeat()) ? `${nameOf(currentSeat())} 託管中`
+      : busy ? `${nameOf(currentSeat())} 思考中…`
       : NARROW ? nameOf(currentSeat()) : `輪到 ${nameOf(currentSeat())}`;
   }
 
@@ -1241,7 +1442,7 @@ function refresh() {
     const note = document.createElement('span');
     note.className = 'seat-note';
     note.textContent = inSetup ? (ready ? '已完成' : '')
-      : (S.revealedFlags.has(s) ? '軍旗已顯露' : '');
+      : (S.entrustedSeats?.has(s) ? '託管中' : S.revealedFlags.has(s) ? '軍旗已顯露' : '');
     li.append(dot, name, note);
     return li;
   }));
@@ -1287,12 +1488,32 @@ function refresh() {
 
 // 結局畫面：贏了要有贏的樣子，不能只在標題列寫一行小字。
 let resultShown = false;
+let resultSavePromise = Promise.resolve();
+let resultSaveRound = null;
+let lastEndedSource = null;
 function showResult() {
-  if (S.status !== 'ended') { els.overlay.hidden = true; resultShown = false; return; }
+  if (S.status !== 'ended') {
+    els.overlay.hidden = true; resultShown = false;
+    els.overlayAgain.textContent = '再玩一局';
+    els.overlayAgain.disabled = false;
+    return;
+  }
+  // 同意人數會隨其他玩家按鈕而變；即使結算卡已顯示，也要更新。
+  const rematch = online ? session.roomInfo()?.rematch : null;
+  els.overlayAgain.textContent = online ? '再來一局' : '再玩一局';
+  els.overlayAgain.disabled = !!rematch?.voted;
+  els.overlayCode.textContent = gameCode
+    ? `局名 ${gameCode}${rematch ? `　${rematch.ready}／${rematch.total} 人想再來` : ''}` : '';
   if (resultShown) return;
   resultShown = true;
+  if (!online && solo()) {
+    try { localStorage.removeItem(CURRENT_KEY); } catch { /* 無痕模式 */ }
+  }
   const r = S.result;
-  saveGameRecord(r);
+  if (!online || resultSaveRound !== S.round) {
+    resultSaveRound = online ? S.round : null;
+    resultSavePromise = saveGameRecord(r);
+  }
   // ⚠ 連線版的座位是伺服器分配的，可能是 1 或 3（隊B）。
   //    這裡原本寫死「你永遠坐 P0」，在連線局會把勝負講反。
   const myTeam = TEAM_OF(mySeat());
@@ -1302,11 +1523,10 @@ function showResult() {
   els.overlayTitle.textContent = draw ? '和局' : (win ? '獲勝' : '落敗');
   els.overlayTitle.className = `overlay-title ${draw ? '' : (win ? 'is-win' : 'is-lose')}`;
   els.overlaySub.textContent = draw
-    ? (r.reason === 'noCapture' ? '連續 60 步沒有吃子，判和' : '四家都無步可走，判和')
+    ? (drawReasonText(r.reason) ?? '和局原因未標示')
     : r.reason === 'resign'
       ? `你認輸離開${S.plies ? `　共 ${S.plies} 步` : ''}（棋譜已保留）`
       : `${win ? '你和對家' : '左右兩家'}拿下了對方兩面軍旗${S.plies ? `　共 ${S.plies} 步` : ''}`;
-  els.overlayCode.textContent = gameCode ? `局名 ${gameCode}` : '';
   // 自然推廣（決策紀錄第 1047 行）：贏的那一刻最想講，給一顆「找朋友來」。
   // 只在贏的時候出現、不自己跳、不擋「再玩一局」。分享內容不帶代稱與棋步。
   els.overlayShare.hidden = !win;
@@ -1315,7 +1535,21 @@ function showResult() {
   (draw ? SFX.flag : (win ? SFX.victory : SFX.defeat))();
   showStats();
 }
-els.overlayAgain.addEventListener('click', () => { els.overlay.hidden = true; newGame(); });
+els.overlayAgain.addEventListener('click', async () => {
+  if (!online) { els.overlay.hidden = true; newGame(); return; }
+  els.overlayAgain.disabled = true;
+  let saved = await resultSavePromise;  // 前一局棋譜先存好，再請伺服器清盤
+  if (!saved && lastEndedSource?.round === S.round) {
+    resultSavePromise = saveGameRecord(lastEndedSource.result, lastEndedSource);
+    saved = await resultSavePromise;
+  }
+  if (!saved) {
+    els.overlayCode.textContent = '棋譜尚未存好，請稍後再試';
+    els.overlayAgain.disabled = false;
+    return;
+  }
+  if (online && session.roomInfo()?.status === 'ended') session.send({ type: 'rematch' });
+});
 els.overlayShare.addEventListener('click', async () => {
   funnel.step('按分享');
   // win.html 只換 LINE／FB 預覽圖成「我贏了」卡，打開就轉回 ./?from=share。
@@ -1479,46 +1713,56 @@ async function showStats() {
 // 回傳給本機伺服器存檔。localStorage 是各瀏覽器獨立的，只存在瀏覽器裡我讀不到。
 function uploadRecord(record) {
   try {
-    fetch(RECORD_ENDPOINT || '/record', {
+    return fetch(RECORD_ENDPOINT || '/record', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(record),
-    }).catch(() => { /* 沒有伺服器就算了，不影響遊戲 */ });
-  } catch { /* 同上 */ }
+    }).then(r => r.ok).catch(() => false);
+  } catch { return Promise.resolve(false); }
 }
 
-async function saveGameRecord(result) {
+async function saveGameRecord(result, source = null) {
   if (result != null) funnel.step('第一個成果');
+  const plies = source?.plies ?? S.plies;
+  const round = source?.round ?? S.round ?? 1;
+  const room = source?.room ?? (online ? session.roomInfo() : null);
+  const code = source?.code ?? gameCode;
+  // 收件端用 code 當儲存鍵，同房重開若沿用房號會覆蓋前局；首局保持舊代號。
+  const recordCode = online && round > 1 ? `${code}-R${round}` : code;
   try {
-    const rec = await session.record();
-    const all = JSON.parse(localStorage.getItem(GAMES_KEY) ?? '[]');
+    const rec = source?.record ?? await session.record();
     const at = Date.now();
-    all.unshift({
+    const entry = {
       at,
-      code: gameCode,
+      code: recordCode,
       player: playerName(),
-      aiVersion: AI_VERSION, uiVersion: UI_VERSION,
-      mode: solo() ? 'solo' : 'hotseat',
-      ai: els.useSearch.checked ? 'search' : 'heuristic',
+      uiVersion: UI_VERSION,
+      ...recordDetails(),
       result,
       ...rec,
-      plies: S.plies,
-    });
-    localStorage.setItem(GAMES_KEY, JSON.stringify(all.slice(0, 10)));
+      plies,
+    };
+    let stored = false;
     try {
-      const room = online ? session.roomInfo() : null;
+      const all = JSON.parse(localStorage.getItem(GAMES_KEY) ?? '[]');
+      all.unshift(entry);
+      localStorage.setItem(GAMES_KEY, JSON.stringify(all.slice(0, 10)));
+      stored = true;
+    } catch { /* 本機存不下時，下面等回傳成功才允許同桌重開 */ }
+    try {
       const people = Object.values(room?.seats ?? {}).filter(s => s && !s.ai);
       const humans = online
         ? room?.mode === 'four' ? people.length
           : new Set(people.map(s => s.tag ?? s.nickname)).size
         : humansInGame().length;
-      // 同一間房可以連下好幾局，只用房號會把第二局當成重複；加上步數區分
-      recordGame(localStorage, { code: `${gameCode}:${S.plies}`, at, result,
+      // 同一間房每局用回合序號區分，步數恰巧相同也不會合併。
+      recordGame(localStorage, { code: `${code}:${round}`, at, result,
         myTeam: !online && humans > 1 ? null : TEAM_OF(mySeat()), humans });
       paintLandingStats();
     } catch { /* 戰績存不下也不影響棋局或棋譜 */ }
-    uploadRecord(all[0]);
-  } catch { /* 棋譜存不下不該影響遊戲 */ }
+    const delivered = uploadRecord(entry);
+    return stored || await delivered;
+  } catch { return false; }
 }
 
 // 除錯掛鉤：本機測試用，方便把局面直接推到某個狀態來驗畫面。
@@ -1535,7 +1779,11 @@ window.__debug = { get session() { return session; }, get snapshot() { return S;
     const sent = new Set(JSON.parse(localStorage.getItem(GAMES_KEY + ':sent') ?? '[]'));
     for (const g of all) if (!sent.has(g.at)) { uploadRecord(g); sent.add(g.at); }
     const cur = JSON.parse(localStorage.getItem(CURRENT_KEY) ?? 'null');
-    if (cur && !sent.has(cur.at)) uploadRecord({ ...cur, result: null, unfinished: true });
+    if (cur && !sent.has(cur.at)) {
+      // 續局專用欄位只留在本機；既有未完成棋譜的上傳內容不變。
+      const { saveVersion, logs, useSearch, ...record } = cur;
+      uploadRecord({ ...record, result: null, unfinished: true });
+    }
     localStorage.setItem(GAMES_KEY + ':sent', JSON.stringify([...sent]));
   } catch { /* 補傳失敗不影響遊戲 */ }
 })();
@@ -1599,6 +1847,21 @@ els.btnLoad.addEventListener('click', () => {
   const list = document.createElement('div');
   list.style.display = 'grid';
   list.style.gap = '8px';
+  const notice = document.createElement('div');
+  notice.className = 'modal-feedback';
+  notice.hidden = true;
+  const showNotice = (message, isError = false) => {
+    if (isError) {
+      notice.setAttribute('role', 'alert');
+      SFX.reject();
+    } else {
+      notice.setAttribute('role', 'status');
+    }
+    notice.classList.toggle('is-error', isError);
+    notice.textContent = message;
+    notice.hidden = false;
+  };
+  list.append(notice);
 
   if (!names.length) {
     const empty = document.createElement('div');
@@ -1627,7 +1890,7 @@ els.btnLoad.addEventListener('click', () => {
       const remapped = Object.fromEntries(Object.entries(saved).map(([id, p]) =>
         [id.replace(/^P\d+-/, `P${setupSeat}-`), p]));
       const r = await session.setLayout(setupSeat, remapped);
-      if (!r.ok) { hint(`「${name}」不合法：${r.error}`, true); return; }
+      if (!r.ok) { showNotice(`「${name}」不合法：${r.error}`, true); return; }
       myLayout = await session.layout(setupSeat);
       selected = null;
       closeModal();
@@ -1637,12 +1900,26 @@ els.btnLoad.addEventListener('click', () => {
     const del = document.createElement('button');
     del.className = 'btn btn--danger';
     del.textContent = '刪除';
+    let deleteUntil = 0;
+    let deleteTimer;
     del.addEventListener('click', () => {
+      const now = Date.now();
+      if (now >= deleteUntil) {
+        clearTimeout(deleteTimer);
+        deleteUntil = now + 3000;
+        del.textContent = '確定刪除？';
+        deleteTimer = setTimeout(() => {
+          deleteUntil = 0;
+          del.textContent = '刪除';
+        }, 3000);
+        return;
+      }
+      clearTimeout(deleteTimer);
       const rest = loadAll();
       delete rest[name];
       saveAll(rest);
       row.remove();
-      hint(`已刪除「${name}」`);
+      showNotice(`已刪除「${name}」`);
     });
     row.append(n, d, spacer, load, del);
     list.append(row);
@@ -1760,8 +2037,8 @@ const ONLINE_MODES = [
   // Lynch 2026-09-06：「三人玩的時候，沒玩的直接當 AI，不是一人玩兩家。」
   // 原本空位是給同隊的人接手（一人控兩家），但那樣他會看到隊友那家的全部棋子，
   // 等於整局多一半的資訊——三個人在線上玩的時候那很奇怪。改成電腦補位。
-  { label: '四人局（找三位朋友）', mode: 'four', fill: 'ai',
-    desc: '人不滿也可以開始，空位由電腦補上' },
+  { label: '四人局（可先開，空位電腦補）', mode: 'four', fill: 'ai',
+    desc: '坐滿 4 人自動開，或現在就開、空位由電腦補' },
   { label: '雙人合作（兩人一隊打電腦）', mode: 'two', fill: 'ai',
     desc: '你和朋友同一隊，對面兩家是電腦' },
   { label: '雙人敵對（各控一整隊）', mode: 'two', fill: 'mate',
@@ -1778,7 +2055,51 @@ const ONLINE_MODES = [
 const LOBBY_POLL_MS = 3000;
 let matchToken = 0;
 const lbKickedFrom = new Set();         // 被請離座的桌子：伺服器不讓他坐回去，大廳也就不再選這一桌給他看                     // 每開一次大廳就換號，舊的輪詢看到號碼不對就自己停
+let lobbyWatchTimer = null, lobbyWatchToken = 0, lobbyWatchBox = null;
+function stopLobbyWatch() {
+  lobbyWatchToken++;
+  clearTimeout(lobbyWatchTimer);
+  lobbyWatchTimer = null;
+  lobbyWatchBox?.remove();
+  lobbyWatchBox = null;
+}
+function startLobbyWatch() {
+  stopLobbyWatch();
+  const token = lobbyWatchToken;
+  const box = document.createElement('div');
+  box.className = 'lobby-watch';
+  box.setAttribute('role', 'status');
+  box.setAttribute('aria-live', 'polite');
+  lobbyWatchBox = box;
+  document.body.append(box);
+  const paint = (message, canJoin = false) => {
+    box.replaceChildren();
+    const line = document.createElement('span');
+    line.textContent = message;
+    box.append(line);
+    if (canJoin) box.append(lbButton('btn btn--primary', '去坐下', openMatchLobby));
+  };
+  paint('邊下邊看大廳：目前沒有人在等');
+  const poll = async () => {
+    if (token !== lobbyWatchToken || online || !solo()) return;
+    try {
+      // 不帶 open=1：只是看有沒有人可一起下，不把背景輪詢算成打開大廳。
+      const res = await fetch(`${GAME_ENDPOINT}/lobby`);
+      const data = await res.json();
+      if (!res.ok || !Array.isArray(data.tables)) throw new Error('大廳暫時讀不到');
+      const live = data.tables.find(t => (t.joinableSeats?.length ?? 0) > 0 && !lbKickedFrom.has(t.code));
+      const waiting = data.tables.find(t => t.status === 'waiting' && t.seats.some(s => s && s !== '電腦')
+        && t.seats.some(s => !s) && !lbKickedFrom.has(t.code));
+      if (live) paint('有人正在下，電腦位可接手', true);
+      else if (waiting) paint('有人在等你一起下', true);
+      else paint('邊下邊看大廳：目前沒有人在等');
+    } catch { paint('大廳暫時讀不到，稍後再試'); }
+    if (token === lobbyWatchToken && !online && solo()) lobbyWatchTimer = setTimeout(poll, LOBBY_POLL_MS);
+  };
+  poll();
+}
 function openMatchLobby() {
+  stopLobbyWatch();
   closeModal();                         // 從「多人連線」或「被請離座」的彈出框過來的，先把它收掉
   lobbyOpen = false;
   const token = ++matchToken;
@@ -1792,12 +2113,13 @@ function openMatchLobby() {
     lbJoining = true;                   // 大廳頁留著，連上那一桌後由等人畫面接手
     await startOnline(code, { seat });
   };
-  const seated = (t) => t.seats.filter(Boolean).length;
-  const hasRoom = (t) => t.status === 'waiting' && t.seats.some(s => !s) && !lbKickedFrom.has(t.code);   // 有我封鎖的人而自動離開過的桌子也在這裡面
+  const seated = (t) => t.seats.filter(s => s && s !== '電腦').length;
+  const hasRoom = (t) => !lbKickedFrom.has(t.code) &&
+    (t.status === 'waiting' && t.seats.some(s => !s) || (t.joinableSeats?.length ?? 0) > 0);
   const pickTable = () => {
     const open = (tables ?? []).filter(hasRoom);
     let tb = open.find(t => t.code === pickCode);
-    if (!tb) tb = [...open].sort((a, b) => seated(b) - seated(a))[0] ?? null;   // sort 是穩定的：同人數照開桌先後
+    if (!tb) tb = [...open].sort((a, b) => seated(b) - seated(a))[0] ?? null;   // 真人最多的桌優先
     pickCode = tb?.code ?? null;
     return tb;
   };
@@ -1813,12 +2135,12 @@ function openMatchLobby() {
     // 每 3 秒刷新一次，但畫面沒變就不要重建：按鈕在手指按下去的那一刻被換掉，
     // 這一下點擊就不算了（本機實測：剛好撞上刷新的那一按沒反應）。
     const key = JSON.stringify([!!tables, failed, tb?.code, tb?.seats, others.length, playing,
-      (tables ?? []).map(t => t.status === 'waiting' ? seated(t) : -1), playerName()]);
+      (tables ?? []).map(t => [t.status, t.joinableSeats]), playerName()]);
     if (key === lastKey) return;
     lastKey = key;
     let swap = null;
     if (others.length) {
-      swap = lbButton('lb-swap', `換一桌（還有 ${others.length} 桌有人等）`, () => {
+      swap = lbButton('lb-swap', `換一桌（還有 ${others.length} 桌可加入）`, () => {
         const list = (tables ?? []).filter(t => hasRoom(t) && seated(t) > 0);
         const i = list.findIndex(t => t.code === pickCode);
         pickCode = list[(i + 1) % list.length]?.code ?? pickCode;
@@ -1827,7 +2149,7 @@ function openMatchLobby() {
       });
     }
     lbHead({ label: '配對大廳', title: '配對大廳',
-      pill: tables ? `${n}／4，坐滿自動開局` : '讀取桌子中…',
+      pill: tables ? (tb?.status !== 'waiting' ? `${n}／4，電腦位可接手` : `${n}／4，坐滿自動開局`) : '讀取桌子中…',
       // 對局中的桌子不畫出來，只在膠囊旁邊寫一句「另有 N 桌對局中」（放進下方那行會在手機上被截斷）
       pillSide: swap ?? (playing ? lb.mk('span', 'lb-side-note', `另有 ${playing} 桌對局中`) : null),
       onBack: () => { stop(); lbHide(); openOnlineMenu(); },
@@ -1835,20 +2157,22 @@ function openMatchLobby() {
       extra: lbStatsCard() });
     lb.scene.replaceChildren(...POS.map((pos, seat) => {
       const who = tb?.seats[seat];
+      if (tb?.joinableSeats?.includes(seat)) return lbSeat({ pos, plate: '接手電腦位', onSit: () => sitAt(tb.code, seat), meta: '這局正在下' });
       if (who) return lbSeat({ pos, who: { name: who } });
       return lbSeat({ pos, plate: tb ? null : '…', onSit: tb ? () => sitAt(tb.code, seat) : null });
     }));
     const waiting = (tables ?? []).filter(t => t.status === 'waiting').reduce((k, t) => k + seated(t), 0);
     const hint = !tables ? '讀取桌子中…'
-      : (waiting ? `現在有 ${waiting} 個人在等` : '還沒有人在等，你先坐下，有人來就自動開局');
-    const firstEmpty = tb ? tb.seats.findIndex(s => !s) : -1;
+      : tb && tb.status !== 'waiting' ? '這桌已開局；點電腦位接手，繼續和真人下'
+      : (waiting ? `現在有 ${waiting} 個人在等` : '還沒有人在等，你先坐下；坐滿自動開，或你可提早開局');
+    const firstEmpty = tb ? (tb.status === 'waiting' ? tb.seats.findIndex(s => !s) : tb.joinableSeats?.[0] ?? -1) : -1;
     lbFoot({ hint, error: failed ? '連不上大廳，稍後自動重試…' : '',
-      primary: { label: '坐下等人', disabled: firstEmpty < 0, onClick: () => { if (tb && firstEmpty >= 0) sitAt(tb.code, firstEmpty); } },
-      secondary: { label: '先跟電腦下一局', onClick: () => {
+      primary: { label: tb && tb.status !== 'waiting' ? '去坐下' : '坐下等人', disabled: firstEmpty < 0, onClick: () => { if (tb && firstEmpty >= 0) sitAt(tb.code, firstEmpty); } },
+      secondary: { label: '先跟電腦下，邊下邊等', onClick: () => {
         stop(); lbHide();
         // 從約桌連結（#lobby）進來的：網址要清掉，否則下到一半重新整理又被帶回大廳
         if (location.hash === '#lobby') try { history.replaceState(null, '', location.pathname + location.search); } catch { /* 不影響 */ }
-        newGame();
+        newGame().then(startLobbyWatch);
       } },
       links: true });
     lb.fit();
@@ -1884,6 +2208,19 @@ function openOnlineMenu(prefill = '') {
   lobbyBtn.addEventListener('click', openMatchLobby);
   wrap.append(lobbyBtn);
   wrap.append(textBlock('或者自己開一間房，把連結傳給朋友。'));
+  const timeLabel = document.createElement('label');
+  timeLabel.className = 'modal-note';
+  timeLabel.textContent = '每手限時　';
+  const timeSelect = document.createElement('select');
+  for (const seconds of [30, 60, 90, 120]) {
+    const option = document.createElement('option');
+    option.value = String(seconds);
+    option.textContent = `${seconds} 秒`;
+    option.selected = seconds === 60;
+    timeSelect.append(option);
+  }
+  timeLabel.append(timeSelect);
+  wrap.append(timeLabel);
   for (const m of ONLINE_MODES) {
     const b = document.createElement('button');
     b.className = 'btn online-choice';
@@ -1896,7 +2233,8 @@ function openOnlineMenu(prefill = '') {
       b.disabled = true;
       b.querySelector('b').textContent = '開房中…';
       try {
-        const code = await createRoom({ mode: m.mode, fill: m.fill });
+        const code = await createRoom({ mode: m.mode, fill: m.fill,
+          turnSeconds: Number(timeSelect.value) });
         closeModal();
         await startOnline(code);
       } catch (e) {
@@ -1939,10 +2277,8 @@ function openOnlineMenu(prefill = '') {
     jin.focus(); jin.select();
   };
   const doJoin = async () => {
-    const code = jin.value.replace(/[^0-9A-Za-z]/g, '').toUpperCase();
-    if (!code) { jin.focus(); return; }
-    if (!/^[0-9]{6}$/.test(code) && !/^[A-Z0-9]{6}$/.test(code))
-      return fail('房號是六位數字，再確認一下。');
+    const { code, error } = checkRoomCode(jin.value);
+    if (error) return fail(error);
     jerr.hidden = true;
     jb.disabled = true; jb.textContent = '確認中…';
     // 先問這間房在不在，才分得出「打錯號碼」與「連不上」
@@ -2065,8 +2401,8 @@ els.restart.addEventListener('click', async () => {
   if (S.status === 'playing') {
     try {
       const rec = await session.record();
-      uploadRecord({ at: Date.now(), code: gameCode, player: playerName(), aiVersion: AI_VERSION, uiVersion: UI_VERSION,
-        mode: solo() ? 'solo' : 'hotseat', ai: els.useSearch.checked ? 'search' : 'heuristic',
+      uploadRecord({ at: Date.now(), code: gameCode, player: playerName(), uiVersion: UI_VERSION,
+        ...recordDetails(),
         result: null, unfinished: true, abandoned: true, ...rec, plies: S.plies });
     } catch { /* 回傳失敗不該擋住重新開局 */ }
   }
@@ -2091,7 +2427,8 @@ function paintLandingStats() {
   catch { el.textContent = statsLine({ played: 0 }); }
 }
 paintLandingStats();
-async function enterGame(kind) {
+async function enterGame(kind, { fresh = false } = {}) {
+  if (kind === 'solo' && !fresh && offerSoloResume()) return;
   hideLanding();
   await askNickname();
   if (kind === 'online') { openOnlineMenu(); return; }
@@ -2106,7 +2443,8 @@ async function enterGame(kind) {
 }
 // 回首頁：把進行中的局收乾淨（連線局要斷線，不然舊房間還在推狀態），再把首頁叫出來。
 document.getElementById('home')?.addEventListener('click', () => {
-  if (S?.status === 'playing' && !confirm('回首頁會離開這一局，確定嗎？')) return;
+  if (S?.status === 'playing' && !confirm(!online && solo()
+    ? '回首頁後可以繼續這一局，確定嗎？' : '回首頁會離開這一局，確定嗎？')) return;
   clearInterval(ticker);
   if (online) {
     try { session?.close?.(); } catch { /* 已經斷了就算了 */ }
@@ -2136,14 +2474,15 @@ function openAccount() {
   const acc = currentAccount();
   const wrap = document.createElement('div');
   const p = (t) => { const e = document.createElement('p'); e.textContent = t; return e; };
+  let recoveryBox = null;
   if (acc?.token) {
     wrap.append(p('你的匿名帳號是第一次玩多人連線時自動開的，沒有名字、信箱或密碼。'));
     if (acc.recovery) {
       wrap.append(p('換手機時，在新手機打開這裡、輸入下面這組還原碼，就能接回同一個帳號。請抄下來，不要給別人看。'));
-      const box = document.createElement('div');
-      box.className = 'report-code';
-      box.textContent = acc.recovery;
-      wrap.append(box);
+      recoveryBox = document.createElement('div');
+      recoveryBox.className = 'report-code';
+      recoveryBox.textContent = acc.recovery;
+      wrap.append(recoveryBox);
     } else {
       wrap.append(p('這台裝置沒有存還原碼，換手機時接不回來；不影響在這台裝置上玩。'));
     }
@@ -2165,6 +2504,19 @@ function openAccount() {
       catch (e) { msg.textContent = `${e.message}，請檢查有沒有抄錯`; }
     } },
   ];
+  if (acc?.token) actions.push({ label: '換一組還原碼', onClick: async () => {
+    msg.textContent = '更換中…';
+    try {
+      const code = await rotateRecovery();
+      if (!recoveryBox) {
+        recoveryBox = document.createElement('div');
+        recoveryBox.className = 'report-code';
+        wrap.insertBefore(recoveryBox, input);
+      }
+      recoveryBox.textContent = code;
+      msg.textContent = '已換好。舊還原碼已失效，請抄下這組新碼。';
+    } catch (e) { msg.textContent = `未能確認是否換成功：${e.message}。請重試，舊碼可能已失效。`; }
+  } });
   actions.push({ label: '刪除我的帳號', danger: true, onClick: confirmDeleteAccount });
   actions.push({ label: '關閉', primary: true, onClick: closeModal });
   showModal({ title: '我的帳號', body: wrap, actions });
@@ -2232,7 +2584,7 @@ els.btnName?.addEventListener('click', renameMe);
 // 帶著邀請連結進來的人，直接進那一間房——不要先擋一個進場畫面。
 // 三種寫法都吃：#123456（現在發出去的）、?room=（舊連結）、?r=（手打的簡寫）。
 const params = new URLSearchParams(location.search);
-const joinCode = (location.hash.replace(/^#/, '') || params.get('room') || params.get('r') || '').trim();
+const joinCode = normalizeRoomCode(location.hash.replace(/^#/, '') || params.get('room') || params.get('r') || '');
 // army.fervela.ai/#lobby：直接打開配對大廳（10/9 加）。約朋友湊桌時傳這個連結，
 // 對方點開就在大廳，不用先找「多人連線」再找「配對大廳」兩層。
 if (joinCode.toLowerCase() === 'lobby') {
@@ -2246,4 +2598,5 @@ if (joinCode.toLowerCase() === 'lobby') {
     .then(() => startOnline(joinCode.toUpperCase()));   // 舊的英數房號要轉大寫，純數字不受影響
 } else {
   if (landing) landing.hidden = false;
+  offerSoloResume();
 }

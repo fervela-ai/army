@@ -8,12 +8,12 @@
 //   remoteSession：伺服器說了算，這裡只是把動作送出去、把推回來的狀態存起來。
 // 所以這裡不做任何「先假裝走了」的樂觀更新——暗棋一旦前後端狀態不一致，
 // 玩家會看到自己的棋子跳回去，比慢半秒難受得多。
-import { SEATS } from '../engine/src/board.mjs?v=253';
-import { legalMoves as calcLegalMoves, validateSetup, movePath } from '../engine/src/rules.mjs?v=253';
-import { GAME_WS } from './config.js?v=253';
-import { ensureAccount, accountAfterRefused } from './account.js?v=253';
-import { gameStats } from '../engine/src/game-tally.mjs?v=253';
-import { randomLayout } from '../engine/src/random-layout.mjs?v=253';
+import { SEATS } from '../engine/src/board.mjs?v=254';
+import { legalMoves as calcLegalMoves, validateSetup, movePath } from '../engine/src/rules.mjs?v=254';
+import { GAME_WS } from './config.js?v=254';
+import { ensureAccount, accountAfterRefused } from './account.js?v=254';
+import { gameStats } from '../engine/src/game-tally.mjs?v=254';
+import { randomLayout } from '../engine/src/random-layout.mjs?v=254';
 
 // 伺服器沒告訴我這一手的結果時，從前後盤面推回來：
 // 終點現在是我的棋＝走過去了（原本有敵人就是吃掉了）、空的＝同歸於盡、還是敵人＝我死了。
@@ -25,22 +25,34 @@ function outcomeFromBoards(before, after, seat, to) {
   return 'attackerDead';
 }
 
-export async function remoteSession({ code, nickname, onState, onError, onHistory } = {}) {
+export async function remoteSession({ code, nickname, onState, onError, onHistory, onGameEnd } = {}) {
   const acc = await ensureAccount();
   let state = null;                  // 伺服器推來的最新狀態
   let prev = null;                   // 上一則狀態（播動畫時畫的是這一個）
   let events = [];                   // 最近一手的事件（給動畫）
   let draft = {};                    // 佈陣階段自己那幾家的暫存陣型
   const waiters = [];                // 等下一則狀態的人
+  let ws = null, reconnectTimer = null, reconnectAttempts = 0, connecting = false, closed = false;
+  let token = acc.token;
 
-  const connect = (token) => new Promise((resolve, reject) => {
+  const connect = (authToken) => new Promise((resolve, reject) => {
     const sock = new WebSocket(
       `${GAME_WS}/room/${encodeURIComponent(code)}/ws` +
-      `?token=${encodeURIComponent(token)}&nick=${encodeURIComponent(nickname ?? '')}`);
+      `?token=${encodeURIComponent(authToken)}&nick=${encodeURIComponent(nickname ?? '')}`);
     // 訊息要在 open 之前就接好：伺服器一接上就會送第一份狀態
     sock.addEventListener('message', onMessage);
-    sock.addEventListener('open', () => resolve(sock), { once: true });
-    sock.addEventListener('error', () => reject(new Error('連不上伺服器')), { once: true });
+    let opened = false;
+    sock.addEventListener('open', () => { opened = true; resolve(sock); }, { once: true });
+    sock.addEventListener('error', () => {
+      if (!opened) reject(new Error('連不上伺服器'));
+    });
+    sock.addEventListener('close', () => {
+      if (!opened) reject(new Error('連不上伺服器'));
+      else if (!closed && sock === ws) {
+        onError?.('與伺服器的連線中斷，正在重連');
+        scheduleReconnect();
+      }
+    });
   });
 
   const nextState = () => new Promise((resolve) => waiters.push(resolve));
@@ -56,6 +68,10 @@ export async function remoteSession({ code, nickname, onState, onError, onHistor
     prev = state;
     state = msg.state;
     events = msg.events ?? [];
+    // 別人可能在本機動畫播完前就按重開；收到局終封包時先交給畫面保存棋譜。
+    if (state.status === 'ended' && (prev?.status !== 'ended' || prev?.round !== state.round))
+      onGameEnd?.(state);
+    if (prev?.round !== state.round) draft = {}; // 新局不能沿用上一局未送出的佈陣草稿
     // 佈陣階段：第一次拿到自己的陣型就存成草稿，之後以本機的草稿為準
     // （玩家正在拖曳，不能被伺服器推來的預設陣型蓋掉）。
     for (const [seat, layout] of Object.entries(state.yourLayouts ?? {}))
@@ -70,17 +86,52 @@ export async function remoteSession({ code, nickname, onState, onError, onHistor
     onState?.({ state, prev, events });
   }
 
-  let ws;
-  try { ws = await connect(acc.token); }
+  try { ws = await connect(token); }
   catch (e) {
     const fresh = await accountAfterRefused(acc);       // 帳號在別台刪掉了：換好再連一次
     if (!fresh) throw e;
-    ws = await connect(fresh.token);
+    token = fresh.token;
+    ws = await connect(token);
   }
 
-  ws.addEventListener('close', () => onError?.('與伺服器的連線中斷'));
+  async function reconnect() {
+    if (closed || connecting || ws?.readyState === WebSocket.OPEN) return;
+    connecting = true;
+    try {
+      const sock = await connect(token);
+      if (closed) { sock.close(); return; }
+      ws = sock;
+      reconnectAttempts = 0;
+      onError?.('已回到同一局');
+    } catch {
+      reconnectAttempts++;
+      const fresh = await accountAfterRefused({ token }).catch(() => null);
+      if (fresh?.token && fresh.token !== token) token = fresh.token;
+      scheduleReconnect();
+    } finally { connecting = false; }
+  }
 
-  const send = (action) => ws.send(JSON.stringify(action));
+  function scheduleReconnect(immediate = false) {
+    if (closed || ws?.readyState === WebSocket.OPEN) return;
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    const delay = immediate ? 0 : Math.min(2000, 500 * 2 ** reconnectAttempts);
+    reconnectTimer = setTimeout(() => { reconnectTimer = null; reconnect(); }, delay);
+  }
+
+  const onOnline = () => scheduleReconnect(true);
+  const onVisible = () => { if (document.visibilityState === 'visible') scheduleReconnect(true); };
+  globalThis.addEventListener?.('online', onOnline);
+  document.addEventListener('visibilitychange', onVisible);
+
+  const send = (action) => {
+    if (ws?.readyState !== WebSocket.OPEN) {
+      scheduleReconnect(true);
+      onError?.('連線中斷，正在重連，請稍後再試');
+      return false;
+    }
+    ws.send(JSON.stringify(action));
+    return true;
+  };
   const mySeats = () => state?.you?.seats ?? [];
   const seatSet = (arr) => new Set(arr ?? []);
 
@@ -118,16 +169,22 @@ export async function remoteSession({ code, nickname, onState, onError, onHistor
 
     // 房間資訊（大廳畫面要用）
     roomInfo: () => (state ? {
-      code: state.code, mode: state.mode, status: state.status,
+      code: state.code, mode: state.mode, fill: state.fill, turnSeconds: state.turnSeconds,
+      round: state.round, status: state.status, isPublic: !!state.isPublic,
       seats: state.seats, you: state.you, isHost: !!state.you?.isHost,
+      rematch: state.rematch ?? null,
+      entrustedSeats: state.entrustedSeats ?? [],
       lobby: state.lobby ?? null,          // 配對大廳的公開桌才有：誰準備好了、誰何時可以被請離
     } : null),
 
     snapshot: async () => ({
       status: state?.status ?? 'lobby',
+      round: state?.round ?? 1,
       turn: state?.board?.turn ?? null,
       plies: state?.plies ?? 0,
       setupDeadline: state?.setupDeadline ?? null,
+      turnDeadline: state?.turnDeadline ?? null,
+      entrustedSeats: seatSet(state?.entrustedSeats),
       pliesSinceCapture: state?.pliesSinceCapture ?? 0,
       liveSeats: 4 - (state?.eliminated?.length ?? 0),
       readySeats: seatSet(state?.readySeats),
@@ -163,7 +220,7 @@ export async function remoteSession({ code, nickname, onState, onError, onHistor
     },
 
     confirmSetup: async () => {
-      send({ type: 'layout', layouts: draft });
+      if (!send({ type: 'layout', layouts: draft })) return { started: false };
       const s = await nextState();
       return { started: s.status === 'playing' };
     },
@@ -174,11 +231,13 @@ export async function remoteSession({ code, nickname, onState, onError, onHistor
     move: async (seat, from, to) => {
       const g = gameLike();
       const before = g ? { at: Object.fromEntries(g.at), turn: g.turn } : null;
+      const beforePly = state?.plies;
       const piece = g?.at.get(from)?.piece ?? null;
       let path = [from, to];
       try { if (g) path = movePath(g, from, to); } catch { /* 伺服器會再算一次 */ }
-      send({ type: 'move', from, to });
+      if (!send({ type: 'move', from, to })) throw new Error('連線中斷，正在重連');
       await nextState();
+      if (state?.plies === beforePly) throw new Error('這手沒有走成，請依最新盤面再試');
       // ⚠ 一定要挑出**自己這一手**。舊版伺服器把三家電腦一口氣走完才推一次狀態，
       //    events 裡是最後那家電腦的走法——拿它來播自己的動畫，就會沿著別人的路線、
       //    用別人的勝負結果演一遍（Lynch：「我看不到自己移動的動畫」）。
@@ -231,6 +290,15 @@ export async function remoteSession({ code, nickname, onState, onError, onHistor
     // 不做成一個個方法是因為那只是轉發，包起來反而多一層要維護。
     send: (action) => send(action),
 
-    close: () => ws.close(),
+    cancelEntrust: () => send({ type: 'cancelEntrust' }),
+
+    close: () => {
+      closed = true;
+      clearTimeout(reconnectTimer);
+      globalThis.removeEventListener?.('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisible);
+      ws?.close();
+      while (waiters.length) waiters.shift()(state);
+    },
   };
 }

@@ -6,17 +6,17 @@
 // 之後加一個 remoteSession（fetch 到 Cloudflare Worker），畫面那邊一行都不用改。
 //
 // 所有方法都是 async——即使本機版根本不用等。這樣換成連線版時，呼叫端不必重寫。
-import { SEATS, TEAM_OF } from '../engine/src/board.mjs?v=253';
-import { gameStats } from '../engine/src/game-tally.mjs?v=253';
-import { legalMoves, validateSetup, movePath } from '../engine/src/rules.mjs?v=253';
+import { SEATS, TEAM_OF } from '../engine/src/board.mjs?v=254';
+import { gameStats } from '../engine/src/game-tally.mjs?v=254';
+import { legalMoves, validateSetup, movePath } from '../engine/src/rules.mjs?v=254';
 import {
   createRoom, join, claimSeat, startSetup, submitLayout, maybeStartGame,
   play, stateForPlayer,
-} from '../engine/src/room.mjs?v=253';
-import { doctrineLayout } from '../engine/ai/doctrine-layout.mjs?v=253';
-import { VALUE } from '../engine/ai/lookahead.mjs?v=253';
-import { chooseMove, createMemory, observe, noteOwnMove } from '../engine/ai/ai.mjs?v=253';
-import { searchMove } from '../engine/ai/search.mjs?v=253';
+} from '../engine/src/room.mjs?v=254';
+import { doctrineLayout } from '../engine/ai/doctrine-layout.mjs?v=254';
+import { VALUE } from '../engine/ai/lookahead.mjs?v=254';
+import { chooseMove, createMemory, observe, noteOwnMove } from '../engine/ai/ai.mjs?v=254';
+import { searchMove } from '../engine/ai/search.mjs?v=254';
 
 // controllers：四個座位分別由誰控制。'ai' 或玩家代號（'A'、'B'）。
 // 所有模式都只是這張表的不同填法——引擎那層本來就是用「座位→玩家」在跑的：
@@ -24,7 +24,7 @@ import { searchMove } from '../engine/ai/search.mjs?v=253';
 //   雙人合作      ['A', 'ai', 'B', 'ai']    兩個真人同一隊，打兩家電腦
 //   雙人敵對各配AI ['A', 'B', 'ai', 'ai']   兩個真人分屬兩隊，各帶一個電腦隊友
 //   雙人敵對各控兩家 ['A', 'B', 'A', 'B']   一人控一整隊（規格 §8）
-export function localSession({ controllers = ['A', 'ai', 'ai', 'ai'], useSearch = () => false, names }) {
+export function localSession({ controllers = ['A', 'ai', 'ai', 'ai'], useSearch = () => false, names, resume = null }) {
   const room = createRoom({ mode: 'four', code: 'LOCAL1' });
   // 同一個真人持有的座位要掛在同一個 playerId 底下，
   // 引擎才知道「這兩家是同一個人」——佈陣時限與視野都靠這個。
@@ -47,11 +47,41 @@ export function localSession({ controllers = ['A', 'ai', 'ai', 'ai'], useSearch 
   // 這個人持有哪些座位（視野要一次給齊：自己兩家的棋子彼此看得到）
   const seatsOwnedBy = (who) => SEATS.filter(s => controllers[s] === who);
 
+  // 續局只接受完整的本機棋譜。逐步用裁判重播，才會一併還原輪次、出局狀態與 AI 的公開情報。
+  if (resume) {
+    if (!resume.layouts || !Array.isArray(resume.moves) || !SEATS.every(s => validateSetup(s, resume.layouts[s]).ok))
+      throw new Error('舊版棋譜格式不合');
+    for (const s of SEATS) room.layouts[s] = { ...resume.layouts[s] };
+  }
+
   // 電腦不用等人，開場就照心法把自己的陣排好
   for (const s of SEATS) {
     if (!isAI(s)) continue;
-    room.layouts[s] = doctrineLayout(s);
+    if (!resume) room.layouts[s] = doctrineLayout(s);
     submitLayout(room, pidOf(s), { [s]: room.layouts[s] });
+  }
+
+  if (resume) {
+    for (const s of SEATS) if (!isAI(s)) submitLayout(room, pidOf(s), { [s]: room.layouts[s] });
+    if (!maybeStartGame(room, Date.now())) throw new Error('續局無法開局');
+    for (const saved of resume.moves) {
+      const { seat, from, to } = saved ?? {};
+      if (!SEATS.includes(seat) || room.game.turn !== seat || !legalMoves(room.game, from).includes(to)
+        || room.game.at.get(from)?.piece !== saved.piece)
+        throw new Error('棋譜走法不合');
+      const victim = room.game.at.get(to)?.piece ?? null;
+      if (isAI(seat)) {
+        memories[seat].pending = { to, piece: saved.piece };
+        noteOwnMove(memories[seat], { from, to });
+      }
+      const events = play(room, pidOf(seat), from, to);
+      for (const s of SEATS) observe(memories[s], events);
+      const mv = events.find(e => e.type === 'move');
+      if (mv?.outcome !== saved.outcome || victim !== (saved.victim ?? null) || room.game.plies !== saved.ply)
+        throw new Error('棋譜結果不合');
+      record.push({ seat, from, to, piece: saved.piece, victim, outcome: mv.outcome, ply: room.game.plies });
+    }
+    if (room.status !== 'playing') throw new Error('棋局已結束');
   }
 
   const snapshot = (viewer) => ({

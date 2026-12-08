@@ -230,13 +230,16 @@ const pick = (event) => (...args) => {
   (list[choice[event] ?? 0] ?? list[0]).fn(...args);
 };
 
+// 手機 App 裡的觸覺回饋（iOS／Android 殼提供 window.shell.haptic；網頁版沒有就略過）。不跟音效開關綁：關聲音照樣會震。
+const buzz = (k, f) => (...a) => { try { globalThis.shell?.haptic?.(k); } catch { /* 殼沒有就算了 */ } return f(...a); };
+
 export const SFX = {
   select: guard(() => tone({ freq: 860, dur: 0.05, type: 'sine', gain: 0.06 })),
   reject: guard(() => tone({ freq: 180, dur: 0.13, type: 'square', gain: 0.09 })),
-  move: guard(pick('move')),
-  bounce: guard(pick('bounce')),
-  capture: guard(pick('capture')),
-  explode: guard(pick('explode')),
+  move: buzz('light', guard(pick('move'))),
+  bounce: buzz('heavy', guard(pick('bounce'))),
+  capture: buzz('heavy', guard(pick('capture'))),
+  explode: buzz('heavy', guard(pick('explode'))),
   alarm: guard(pick('alarm')),
   flag: guard(pick('flag')),
 

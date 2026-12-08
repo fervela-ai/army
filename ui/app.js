@@ -1,24 +1,24 @@
 // 本機測試版。預設「單人（三家電腦）」：你坐下家，其餘三家由 AI 操作。
 // 也可以切成熱座四人（四個人輪流用同一台電腦），那時走完會等你按「換手」才轉視角——
 // 立刻轉視角會讓人看不到自己剛剛走了什麼。
-import { SEATS, TEAM_OF } from '../engine/src/board.mjs?v=254';
-import { randomLayout } from '../engine/src/random-layout.mjs?v=254';
-import { nicknameProblem } from '../engine/src/room.mjs?v=254';
-import { PRIVACY_HTML } from './privacy.js?v=254';
-import { TERMS_HTML } from './terms.js?v=254';
-import { nativeShare, haptic } from './native.js?v=254';
-import { shareEntry } from './share-source.js?v=254';
-import { localSession } from './session.js?v=254';
-import { remoteSession } from './remote-session.js?v=254';
-import { createRoom, postAuthed, currentAccount, redeem, rotateRecovery, deleteAccount } from './account.js?v=254';
-import { RECORD_ENDPOINT, GAME_ENDPOINT, AI_VERSION } from './config.js?v=254';
-import { drawReasonText, recordMeta } from './say-what-we-do.js?v=254';
-import { buildGuide } from './guide.js?v=254';
-import { checkAchievements, ACHIEVEMENTS, unlockedIds, titleFor, noteGame } from './achievements.js?v=254';
-import { createBoardView } from './board.js?v=254';
-import { SFX, setEnabled, VARIANTS, getChoice, setVariant, preview } from './sound.js?v=254';
-import { recordGame, readStats, statsLine } from './tally.js?v=254';
-import { normalizeRoomCode, checkRoomCode } from './room-code.mjs?v=254';
+import { SEATS, TEAM_OF } from '../engine/src/board.mjs?v=255';
+import { randomLayout } from '../engine/src/random-layout.mjs?v=255';
+import { nicknameProblem } from '../engine/src/room.mjs?v=255';
+import { PRIVACY_HTML } from './privacy.js?v=255';
+import { TERMS_HTML } from './terms.js?v=255';
+import { nativeShare, haptic } from './native.js?v=255';
+import { shareEntry } from './share-source.js?v=255';
+import { localSession } from './session.js?v=255';
+import { remoteSession } from './remote-session.js?v=255';
+import { createRoom, postAuthed, currentAccount, redeem, rotateRecovery, deleteAccount } from './account.js?v=255';
+import { RECORD_ENDPOINT, GAME_ENDPOINT, AI_VERSION, PUBLIC_PAGE } from './config.js?v=255';
+import { drawReasonText, recordMeta } from './say-what-we-do.js?v=255';
+import { buildGuide } from './guide.js?v=255';
+import { checkAchievements, ACHIEVEMENTS, unlockedIds, titleFor, noteGame } from './achievements.js?v=255';
+import { createBoardView } from './board.js?v=255';
+import { SFX, setEnabled, VARIANTS, getChoice, setVariant, preview } from './sound.js?v=255';
+import { recordGame, readStats, statsLine } from './tally.js?v=255';
+import { normalizeRoomCode, checkRoomCode } from './room-code.mjs?v=255';
 
 // 座位名稱隨模式而變：合作模式的對家是「夥伴」，敵對模式的對家可能是「你自己的另一家」。
 // 名字錯了，玩家會看不懂戰報在講誰。
@@ -36,7 +36,7 @@ const els = Object.fromEntries(['board', 'turn', 'seats', 'log', 'revealAll', 'r
   .map(id => [id, document.getElementById(id)]));
 
 // 版本號顯示在標題旁邊：Lynch「V123 我想要標示在某處，這樣方便我看」。
-// 值從自己的 import URL 取（?v=254），bump-ui-version.sh 一改就跟著動，不會忘記同步。
+// 值從自己的 import URL 取（?v=255），bump-ui-version.sh 一改就跟著動，不會忘記同步。
 const UI_VERSION = new URL(import.meta.url).searchParams.get('v') ?? '?';
 // 漏斗套件可能被廣告阻擋；載入失敗也不能擋住遊戲。
 // 套件還沒載入前叫到的步驟先排著，載入後補送；被擋就永遠只是排著，不影響任何畫面。
@@ -44,16 +44,19 @@ const UI_VERSION = new URL(import.meta.url).searchParams.get('v') ?? '?';
 const funnelEarly = [];
 const funnel = { step: (s) => { if (funnelEarly.length < 10) funnelEarly.push(s); } };
 const FUNNEL_LOCAL = /^(localhost|127\.|\[::1\])/.test(location.hostname);
-import('./fvs.js?v=254').then(m => {
+import('./fvs.js?v=255').then(m => {
   const F = m.default ?? m.FervelaFunnel;
   // 收集端只收 X.Y 版號（每段最多 2 位），三位數的 249 會被整批退回（v240～v249 漏斗全被丟，10/21 查到）。
   // 所以送「百位.後兩位」：249 → 2.49、250 → 2.50。
   const n = Number(UI_VERSION);
   const funnelVersion = Number.isInteger(n) ? `${Math.floor(n / 100)}.${String(n % 100).padStart(2, '0')}` : '0.0';
-  F.init({ product: 'army', version: funnelVersion, platform: 'web',
+  // 平台：iPhone 殼有 fervelaShare 通道；Android 殼是系統 WebView（使用者代理帶「; wv)」）；其餘是網頁版。
+  const funnelPlatform = globalThis.webkit?.messageHandlers?.fervelaShare ? 'ios'
+    : /; wv\)/.test(navigator.userAgent ?? '') ? 'android' : 'web';
+  F.init({ product: 'army', version: funnelVersion, platform: funnelPlatform,
     endpoint: FUNNEL_LOCAL ? '/__funnel_dev' : 'https://t.fervela.ai/e',
     // 「按分享」「從分享進來」：法遵 10/21 核過隱私說明句，條件是只送固定步驟名（測試 server/test/funnel-share.test.mjs）。
-    allow: ['首次打開', '取好代稱', '進入棋局', '確定佈陣', '第一個成果', '按分享', '從分享進來', '版本啟動'] });
+    allow: ['首次打開', '取好代稱', '進入棋局', '確定佈陣', '第一個成果', '按分享', '從分享進來', '版本啟動', '今天打開'] });
   funnel.step = (s) => { try { F.step(s); } catch {} };
   funnelEarly.splice(0).forEach(funnel.step);
 }).catch(() => {});
@@ -630,7 +633,7 @@ const lbButton = (cls, label, onClick) => {
   return b;
 };
 
-const roomInviteLink = (code) => `${location.origin}${location.pathname}?from=invite#${code}`;
+const roomInviteLink = (code) => `${PUBLIC_PAGE ?? location.origin + location.pathname}?from=invite#${code}`;
 async function inviteFriend(code, button) {
   const link = roomInviteLink(code);
   funnel.step('按分享');
@@ -1553,7 +1556,7 @@ els.overlayAgain.addEventListener('click', async () => {
 els.overlayShare.addEventListener('click', async () => {
   funnel.step('按分享');
   // win.html 只換 LINE／FB 預覽圖成「我贏了」卡，打開就轉回 ./?from=share。
-  const url = new URL('win.html', location.href).href;
+  const url = new URL('win.html', PUBLIC_PAGE ?? location.href).href;
   const plies = Number(els.overlayShare.dataset.plies) || 0;
   const text = `我剛在四國軍棋贏了一局${plies ? `（${plies} 步）` : ''}。`
     + '不用下載、不用註冊，點開就能玩，來跟我一隊：';

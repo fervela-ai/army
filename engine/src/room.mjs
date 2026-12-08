@@ -14,7 +14,9 @@ import { createGame, applyMove } from './game.mjs';
 // 數字最好打（手機鍵盤直接是數字鍵）、最好念（電話裡報得清楚）、也不會有 I/O/0/1 那種混淆。
 // 一百萬組對同時開著的房間數量而言綽綽有餘。
 const CODE_ALPHABET = '0123456789';
-export const makeInviteCode = (rnd = Math.random, len = 6) =>
+// 預設用安全亂數（資安總健檢 12/02）：Math.random 的序列猜得出來，房號就可能被預測。
+const secureRandom = () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
+export const makeInviteCode = (rnd = secureRandom, len = 6) =>
   Array.from({ length: len }, () => CODE_ALPHABET[Math.floor(rnd() * CODE_ALPHABET.length)]).join('');
 
 export const NICKNAME_MAX = 12;

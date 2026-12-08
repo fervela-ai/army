@@ -126,6 +126,38 @@ async function recordVersion(state) {
   state.storage.setItem(key, JSON.stringify([...seen, state.version].slice(-20)));
 }
 
+// 系統步驟「今天打開」（收集端全覆蓋 12/04；法遵 12/04 共用句）：每台裝置每天第一次打開送一則。
+// 「今天送過了」由這台自己記（不靠伺服器去重、不碰 IP）；只在收集端收下（或 400 丟棄）後才記，送不出去下次打開重送。
+// 時間區間一律 '<1'：這一則只帶產品、版本、平台、日期。
+const DAILY_STEP = '今天打開';
+
+async function recordDaily(state) {
+  if (state.off || !state.allow.has(DAILY_STEP)) return;
+  const key = state.prefix + 'openDay';
+  const today = taiwanDay(Date.now());
+  if (state.storage.getItem(key) === today) return;
+  const event = {
+    product: state.product,
+    version: state.version,
+    platform: state.platform,
+    step: DAILY_STEP,
+    mins: '<1',
+    date: today,
+  };
+  state.queue.push(event);
+  if (state.queue.length > 50) state.queue.splice(0, state.queue.length - 50);
+  saveQueue(state);
+  await flush(state);
+  const index = state.queue.indexOf(event);
+  if (index >= 0) {
+    state.queue.splice(index, 1);
+    if (!state.off) saveQueue(state);
+    return;
+  }
+  if (state.off) return;
+  state.storage.setItem(key, today);
+}
+
 const FervelaFunnel = {
   init(options) {
     return schedule(async () => {
@@ -160,6 +192,8 @@ const FervelaFunnel = {
       if (storedFirst === null) await record(state, '首次打開');
       if (state.off) return;
       await recordVersion(state);
+      if (state.off) return;
+      await recordDaily(state);
       if (state.off || state.resultAt === null) return;
       const days = dayNumber(taiwanDay(Date.now())) - dayNumber(taiwanDay(state.resultAt));
       for (const [threshold, name] of RETURN_STEPS) {

@@ -27,4 +27,7 @@ export const GAME_WS = GAME_ENDPOINT.replace(/^http/, 'ws');
 
 // 棋譜要標上是哪一版 AI 下的，否則之後拿到一堆棋譜也分不出誰是誰。
 // 每次改動 AI 就把這個往上跳。
+// 打包進手機 App 時（iOS 殼用 app://local/ 載入本機網頁），分享與邀請連結不能用 App 內的網址，一律指回正式站。
+export const PUBLIC_PAGE = globalThis.location?.protocol === 'app:' ? 'https://army.fervela.ai/ui/index.html' : null;
+
 export const AI_VERSION = '2026-08-29a';

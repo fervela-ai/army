@@ -8,12 +8,21 @@
 //   remoteSession：伺服器說了算，這裡只是把動作送出去、把推回來的狀態存起來。
 // 所以這裡不做任何「先假裝走了」的樂觀更新——暗棋一旦前後端狀態不一致，
 // 玩家會看到自己的棋子跳回去，比慢半秒難受得多。
-import { SEATS } from '../engine/src/board.mjs?v=255';
-import { legalMoves as calcLegalMoves, validateSetup, movePath } from '../engine/src/rules.mjs?v=255';
-import { GAME_WS } from './config.js?v=255';
-import { ensureAccount, accountAfterRefused } from './account.js?v=255';
-import { gameStats } from '../engine/src/game-tally.mjs?v=255';
-import { randomLayout } from '../engine/src/random-layout.mjs?v=255';
+import { SEATS } from '../engine/src/board.mjs?v=256';
+import { legalMoves as calcLegalMoves, validateSetup, movePath } from '../engine/src/rules.mjs?v=256';
+import { GAME_WS } from './config.js?v=256';
+import { ensureAccount, accountAfterRefused } from './account.js?v=256';
+import { gameStats } from '../engine/src/game-tally.mjs?v=256';
+import { randomLayout } from '../engine/src/random-layout.mjs?v=256';
+
+// 權杖與代稱放 WebSocket 子協定，不放網址（資安複審 12/10）；子協定只能用安全字元，代稱另外編碼
+const encodeProtocolValue = (value) => encodeURIComponent(value).replace(/[!'()*]/g,
+  ch => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
+
+export const socketHandshake = (base, code, nickname, token) => ({
+  url: `${base}/room/${encodeURIComponent(code)}/ws`,
+  protocols: ['army-auth', `auth.${token}`, `nick.${encodeProtocolValue(nickname ?? '')}`],
+});
 
 // 伺服器沒告訴我這一手的結果時，從前後盤面推回來：
 // 終點現在是我的棋＝走過去了（原本有敵人就是吃掉了）、空的＝同歸於盡、還是敵人＝我死了。
@@ -36,9 +45,8 @@ export async function remoteSession({ code, nickname, onState, onError, onHistor
   let token = acc.token;
 
   const connect = (authToken) => new Promise((resolve, reject) => {
-    const sock = new WebSocket(
-      `${GAME_WS}/room/${encodeURIComponent(code)}/ws` +
-      `?token=${encodeURIComponent(authToken)}&nick=${encodeURIComponent(nickname ?? '')}`);
+    const { url, protocols } = socketHandshake(GAME_WS, code, nickname, authToken);
+    const sock = new WebSocket(url, protocols);
     // 訊息要在 open 之前就接好：伺服器一接上就會送第一份狀態
     sock.addEventListener('message', onMessage);
     let opened = false;

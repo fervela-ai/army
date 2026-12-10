@@ -1,24 +1,24 @@
 // 本機測試版。預設「單人（三家電腦）」：你坐下家，其餘三家由 AI 操作。
 // 也可以切成熱座四人（四個人輪流用同一台電腦），那時走完會等你按「換手」才轉視角——
 // 立刻轉視角會讓人看不到自己剛剛走了什麼。
-import { SEATS, TEAM_OF } from '../engine/src/board.mjs?v=255';
-import { randomLayout } from '../engine/src/random-layout.mjs?v=255';
-import { nicknameProblem } from '../engine/src/room.mjs?v=255';
-import { PRIVACY_HTML } from './privacy.js?v=255';
-import { TERMS_HTML } from './terms.js?v=255';
-import { nativeShare, haptic } from './native.js?v=255';
-import { shareEntry } from './share-source.js?v=255';
-import { localSession } from './session.js?v=255';
-import { remoteSession } from './remote-session.js?v=255';
-import { createRoom, postAuthed, currentAccount, redeem, rotateRecovery, deleteAccount } from './account.js?v=255';
-import { RECORD_ENDPOINT, GAME_ENDPOINT, AI_VERSION, PUBLIC_PAGE } from './config.js?v=255';
-import { drawReasonText, recordMeta } from './say-what-we-do.js?v=255';
-import { buildGuide } from './guide.js?v=255';
-import { checkAchievements, ACHIEVEMENTS, unlockedIds, titleFor, noteGame } from './achievements.js?v=255';
-import { createBoardView } from './board.js?v=255';
-import { SFX, setEnabled, VARIANTS, getChoice, setVariant, preview } from './sound.js?v=255';
-import { recordGame, readStats, statsLine } from './tally.js?v=255';
-import { normalizeRoomCode, checkRoomCode } from './room-code.mjs?v=255';
+import { SEATS, TEAM_OF } from '../engine/src/board.mjs?v=256';
+import { randomLayout } from '../engine/src/random-layout.mjs?v=256';
+import { nicknameProblem } from '../engine/src/room.mjs?v=256';
+import { PRIVACY_HTML } from './privacy.js?v=256';
+import { TERMS_HTML } from './terms.js?v=256';
+import { nativeShare, haptic } from './native.js?v=256';
+import { shareEntry } from './share-source.js?v=256';
+import { localSession } from './session.js?v=256';
+import { remoteSession } from './remote-session.js?v=256';
+import { createRoom, postAuthed, currentAccount, redeem, rotateRecovery, deleteAccount } from './account.js?v=256';
+import { RECORD_ENDPOINT, GAME_ENDPOINT, AI_VERSION, PUBLIC_PAGE } from './config.js?v=256';
+import { drawReasonText, recordMeta } from './say-what-we-do.js?v=256';
+import { buildGuide } from './guide.js?v=256';
+import { checkAchievements, ACHIEVEMENTS, unlockedIds, titleFor, noteGame } from './achievements.js?v=256';
+import { createBoardView } from './board.js?v=256';
+import { SFX, setEnabled, VARIANTS, getChoice, setVariant, preview } from './sound.js?v=256';
+import { recordGame, readStats, statsLine } from './tally.js?v=256';
+import { normalizeRoomCode, checkRoomCode } from './room-code.mjs?v=256';
 
 // 座位名稱隨模式而變：合作模式的對家是「夥伴」，敵對模式的對家可能是「你自己的另一家」。
 // 名字錯了，玩家會看不懂戰報在講誰。
@@ -29,22 +29,35 @@ const SAVE_KEY = 'army-online:layouts:v2';
 const GAMES_KEY = 'army-online:games';
 const PLAYER_KEY = 'army-online:player';      // 玩家代稱，問過一次就記住
 const CURRENT_KEY = 'army-online:current';   // 進行中的單人棋局；舊格式不拿來續局
-const els = Object.fromEntries(['board', 'turn', 'seats', 'log', 'revealAll', 'restart', 'mode', 'soundOn', 'home',
+const els = Object.fromEntries(['board', 'turn', 'seats', 'log', 'revealAll', 'restart', 'mode', 'soundOn', 'statsOn', 'home',
   'setupbar', 'setupWho', 'setupTimer', 'setupHint', 'btnRandom', 'btnName', 'btnSave', 'btnLoad', 'btnConfirm', 'btnOtherSeat',
   'overlay', 'overlayEmblem', 'overlayTitle', 'overlaySub', 'overlayCode', 'overlayAgain', 'overlayShare',
   'modal', 'modalTitle', 'modalBody', 'modalActions', 'useSearch', 'gameCode', 'turnBanner', 'moreBtn', 'moreBox', 'resign', 'guide', 'debugTools', 'modeTools', 'sfx', 'uiVer', 'online']
   .map(id => [id, document.getElementById(id)]));
 
 // 版本號顯示在標題旁邊：Lynch「V123 我想要標示在某處，這樣方便我看」。
-// 值從自己的 import URL 取（?v=255），bump-ui-version.sh 一改就跟著動，不會忘記同步。
+// 值從自己的 import URL 取（?v=256），bump-ui-version.sh 一改就跟著動，不會忘記同步。
 const UI_VERSION = new URL(import.meta.url).searchParams.get('v') ?? '?';
 // 漏斗套件可能被廣告阻擋；載入失敗也不能擋住遊戲。
 // 套件還沒載入前叫到的步驟先排著，載入後補送；被擋就永遠只是排著，不影響任何畫面。
 // 本機（localhost）送到不存在的路徑，資料只留在裝置的暫存，不會灌進正式收集端。
 const funnelEarly = [];
 const funnel = { step: (s) => { if (funnelEarly.length < 10) funnelEarly.push(s); } };
+// 「匿名統計」開關（法遵 10/30 決策紀錄第 1461 行：iPhone 一定要能關，Apple 5.1.1）。
+// 關掉＝寫 optout 旗標、清掉沒送出的暫存，之後一則都不送；套件還沒載入也先寫旗標，載入時就會讀到。
+const FUNNEL_OPTOUT = 'ffunnel:army:optout';
+let funnelSetEnabled = null;
+function statsEnabled() { try { return localStorage.getItem(FUNNEL_OPTOUT) !== '1'; } catch { return true; } }
+function setStatsEnabled(on) {
+  try {
+    if (on) localStorage.removeItem(FUNNEL_OPTOUT);
+    else { localStorage.setItem(FUNNEL_OPTOUT, '1'); localStorage.removeItem('ffunnel:army:queue'); }
+  } catch {}
+  if (!on) funnelEarly.length = 0;
+  funnelSetEnabled?.(on);
+}
 const FUNNEL_LOCAL = /^(localhost|127\.|\[::1\])/.test(location.hostname);
-import('./fvs.js?v=255').then(m => {
+import('./fvs.js?v=256').then(m => {
   const F = m.default ?? m.FervelaFunnel;
   // 收集端只收 X.Y 版號（每段最多 2 位），三位數的 249 會被整批退回（v240～v249 漏斗全被丟，10/21 查到）。
   // 所以送「百位.後兩位」：249 → 2.49、250 → 2.50。
@@ -58,6 +71,7 @@ import('./fvs.js?v=255').then(m => {
     // 「按分享」「從分享進來」：法遵 10/21 核過隱私說明句，條件是只送固定步驟名（測試 server/test/funnel-share.test.mjs）。
     allow: ['首次打開', '取好代稱', '進入棋局', '確定佈陣', '第一個成果', '按分享', '從分享進來', '版本啟動', '今天打開'] });
   funnel.step = (s) => { try { F.step(s); } catch {} };
+  funnelSetEnabled = (on) => { try { F.setEnabled(on); } catch {} };
   funnelEarly.splice(0).forEach(funnel.step);
 }).catch(() => {});
 // 從邀請或分享連結進來的：記一步「從分享進來」，然後把 from 從網址拿掉（房號在 # 後面，不動），
@@ -194,7 +208,7 @@ function askNickname({ force = false, lead: leadText = null } = {}) {
     // 一進站就要人填名字、還馬上提「用來改進電腦棋力」，看起來像在收資料（外部回饋）。
     const lead = document.createElement('div');
     lead.className = 'modal-lead';
-    lead.textContent = leadText ?? '四人兩隊的暗棋，你和對家一組，打三家電腦。取個代稱就可以開始。';
+    lead.textContent = leadText ?? '四人兩隊的暗棋，你和電腦隊友一隊，對抗兩家電腦。取個代稱就可以開始。';
     const note = document.createElement('div');
     note.className = 'modal-note';
     // 說清楚會留下什麼。朋友有權知道自己打的字會被存起來。
@@ -2373,6 +2387,8 @@ els.sfx.addEventListener('click', () => {
 els.btnConfirm.addEventListener('click', confirmSetup);
 els.revealAll.addEventListener('change', sync);
 els.soundOn.addEventListener('change', () => setEnabled(els.soundOn.checked));
+els.statsOn.checked = statsEnabled();
+els.statsOn.addEventListener('change', () => setStatsEnabled(els.statsOn.checked));
 els.mode.addEventListener('change', newGame);
 // 認輸離開：走進死棋時要有出口。順帶把這一局的棋譜結算掉——
 // 沒有這個按鈕的話，玩家只能按「重新開局」，那會讓這局被下一局蓋掉。
